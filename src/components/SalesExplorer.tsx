@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnnualMarketAppreciation } from "./AnnualMarketAppreciation";
 import { BedroomChart, MonthlyCharts, PeriodComparison } from "./MarketCharts";
+import { SuburbCohortComparison } from "./SuburbCohortComparison";
 import { SuburbHeatmap } from "./SuburbHeatmap";
-import { datesFor, displayMoney, monthLabel, monthlySeries, number, periodLabel, periods, salesCsv, variance, type BedroomFilter, type DateRange, type Insights, type MonthlyDatum, type SaleRow, type SnapshotTheme, type Suburb } from "@/lib/market-view";
+import { datesFor, displayMoney, monthLabel, monthlySeries, number, periodLabel, periods, salesCsv, suburbName, variance, type BedroomFilter, type DateRange, type Insights, type MonthlyDatum, type SaleRow, type SnapshotTheme, type Suburb } from "@/lib/market-view";
+import { suburbCohorts, type CohortBasis, type CohortRow } from "@/lib/suburb-cohorts";
 
-type Dataset = { suburbKey: string; comparisonKey: string | null; months: number; bedroom: BedroomFilter; range: DateRange; series: { key: string; rows: SaleRow[]; insights: Insights }[] };
+type Dataset = { suburbKey: string; comparisonKey: string | null; months: number; bedroom: BedroomFilter; range: DateRange; series: { key: string; label: string; rows: SaleRow[]; insights: Insights }[] };
 type PeerRow = {
   suburb_key: string;
   suburb: string;
@@ -24,9 +26,9 @@ type PeerRow = {
 };
 type PeerDataset = { suburbKey: string; bedroom: BedroomFilter; range: DateRange; data: PeerRow[] };
 type PeerFailure = { suburbKey: string; bedroom: BedroomFilter; range: DateRange; message: string };
+type CohortResponse = { requestKey: string; data: CohortRow[]; error: null } | { requestKey: string; data: null; error: string };
 const bedrooms: BedroomFilter[] = ["all", "1", "2", "3", "4", "5", "6"];
 const snapshotBackground: Record<SnapshotTheme, string> = { warm: "#f8efea", corporate: "#eef4fb", excel: "#eef8f0", presentation: "#fff2e8" };
-const suburbName = (name: string) => name.toLowerCase().replace(/\b\w/g, character => character.toUpperCase());
 const signed = (value: number | null) => value == null ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
 
 function saveFile(blob: Blob, filename: string) {
@@ -41,7 +43,10 @@ function saveFile(blob: Blob, filename: string) {
 export default function SalesExplorer() {
   const [suburbs, setSuburbs] = useState<Suburb[]>([]);
   const [suburbKey, setSuburbKey] = useState<string | null>(null);
-  const [comparisonKey, setComparisonKey] = useState<string | null>(null);
+  const [selectedPeerKey, setSelectedPeerKey] = useState<string | null>(null);
+  const [cohortBasis, setCohortBasis] = useState<CohortBasis>("combined");
+  const [cohortResponse, setCohortResponse] = useState<CohortResponse | null>(null);
+  const [cohortRetry, setCohortRetry] = useState(0);
   const [periodIndex, setPeriodIndex] = useState(1);
   const [bedroom, setBedroom] = useState<BedroomFilter>("all");
   const [dataset, setDataset] = useState<Dataset | null>(null);
@@ -60,11 +65,16 @@ export default function SalesExplorer() {
   const exportVersion = useRef(0);
   const snapshotRef = useRef<HTMLDivElement>(null);
   const selected = suburbs.find(suburb => suburb.suburb_key === suburbKey) ?? null;
+  const months = periods[periodIndex];
+  const range = useMemo(() => datesFor(months, rangeDate), [months, rangeDate]);
+  const cohortRequestKey = `${range.from}:${range.to}:${bedroom}:${cohortRetry}`;
+  const currentCohort = cohortResponse?.requestKey === cohortRequestKey ? cohortResponse : null;
+  const cohortRows = currentCohort?.data;
+  const cohort = useMemo(() => cohortRows ? suburbCohorts(cohortRows, suburbKey) : null, [cohortRows, suburbKey]);
+  const comparisonKey = cohort?.[cohortBasis].some(peer => peer.key === selectedPeerKey) ? selectedPeerKey : null;
   const compared = suburbs.find(suburb => suburb.suburb_key === comparisonKey) ?? null;
   const selectedLabel = selected ? suburbName(selected.suburb) : "Selected suburb";
   const comparedLabel = compared ? suburbName(compared.suburb) : "Comparison suburb";
-  const months = periods[periodIndex];
-  const range = useMemo(() => datesFor(months, rangeDate), [months, rangeDate]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -89,6 +99,25 @@ export default function SalesExplorer() {
   }, [retry]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ from: range.from, to: range.to });
+    if (bedroom !== "all") query.set("bedrooms", bedroom);
+    void fetch(`/api/analytics/suburb-cohorts?${query}`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error("Cohort service unavailable");
+        const json = await response.json();
+        if (!Array.isArray(json.data)) throw new Error("Invalid cohort response");
+        if (!controller.signal.aborted) setCohortResponse({ requestKey: cohortRequestKey, data: json.data, error: null });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setCohortResponse({ requestKey: cohortRequestKey, data: null, error: "Cohort peers are temporarily unavailable." });
+        }
+      });
+    return () => controller.abort();
+  }, [bedroom, cohortRequestKey, range.from, range.to]);
+
+  useEffect(() => {
     if (!suburbKey) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -106,7 +135,7 @@ export default function SalesExplorer() {
             if (!sales.ok || !insights.ok) throw new Error("Analytics service unavailable");
             const [salesJson, insightsJson] = await Promise.all([sales.json(), insights.json()]);
             if (!Array.isArray(salesJson.data) || !insightsJson.summary || !Array.isArray(insightsJson.bedrooms)) throw new Error("Invalid analytics response");
-            return { key, rows: salesJson.data as SaleRow[], insights: insightsJson as Insights };
+            return { key, label, rows: salesJson.data as SaleRow[], insights: insightsJson as Insights };
           } catch { throw new Error(`${label} analytics are temporarily unavailable.`); }
         }));
         if (controller.signal.aborted) return;
@@ -154,7 +183,7 @@ export default function SalesExplorer() {
   const currentPeerFailure = peerFailure?.suburbKey === suburbKey && peerFailure.bedroom === bedroom && peerFailure.range.from === range.from && peerFailure.range.to === range.to ? peerFailure.message : "";
   const peerLoading = Boolean(suburbKey) && !currentPeers && !currentPeerFailure;
   const loading = !error && (!selected || !current || requestStatus === "loading");
-  const series = useMemo(() => monthlySeries(current?.series.map(item => ({ ...item, label: item.key === suburbKey ? selectedLabel : comparedLabel })) ?? [], range), [current, suburbKey, selectedLabel, comparedLabel, range]);
+  const series = useMemo(() => monthlySeries(current?.series ?? [], range), [current, range]);
   const chartSeries = series.length ? series : [
     { key: suburbKey ?? "primary", label: selectedLabel, months: [], rolling: null, bedrooms: [] },
     ...(comparisonKey ? [{ key: comparisonKey, label: comparedLabel, months: [], rolling: null, bedrooms: [] }] : []),
@@ -165,9 +194,29 @@ export default function SalesExplorer() {
 
   function resetContext() { exportVersion.current++; setError(""); setHoveredMonth(null); setPinnedMonth(null); setExportStatus(""); }
   function retryRequest() { resetContext(); setRangeDate(new Date()); setRetry(value => value + 1); }
-  function chooseSuburb(suburb: Suburb) { if (error && suburb.suburb_key === suburbKey) retryRequest(); else resetContext(); setSuburbKey(suburb.suburb_key); if (suburb.suburb_key === comparisonKey) setComparisonKey(null); }
-  function chooseComparison(suburb: Suburb) { if (suburb.suburb_key === suburbKey) return; if (error && suburb.suburb_key === comparisonKey) retryRequest(); else resetContext(); setComparisonKey(suburb.suburb_key); }
-  function clearComparison() { resetContext(); setComparisonKey(null); }
+  function chooseSuburb(suburb: Suburb) {
+    if (suburb.suburb_key === suburbKey) {
+      if (error) retryRequest();
+      return;
+    }
+    resetContext();
+    setSuburbKey(suburb.suburb_key);
+    setSelectedPeerKey(null);
+  }
+  function chooseComparison(key: string) {
+    if (key === comparisonKey) {
+      if (error) retryRequest();
+      return;
+    }
+    resetContext();
+    setSelectedPeerKey(key);
+  }
+  function chooseCohortBasis(basis: CohortBasis) {
+    if (basis === cohortBasis) return;
+    resetContext();
+    setCohortBasis(basis);
+  }
+  function clearComparison() { resetContext(); setSelectedPeerKey(null); }
   function choosePeriod(index: number) { if (error && index === periodIndex) retryRequest(); else resetContext(); setPeriodIndex(index); }
   function chooseBedroom(value: BedroomFilter) { if (error && value === bedroom) retryRequest(); else resetContext(); setBedroom(value); }
   const focusMonth = useCallback((value: string | null) => setHoveredMonth(value), []);
@@ -190,7 +239,10 @@ export default function SalesExplorer() {
       const { toBlob } = await import("html-to-image");
       unchanged();
       if (!snapshotRef.current) throw new Error("Snapshot unavailable");
-      const blob = await toBlob(snapshotRef.current, { backgroundColor: snapshotBackground[snapshotTheme], cacheBust: true, pixelRatio: 2 });
+      const blob = await toBlob(snapshotRef.current, {
+        backgroundColor: snapshotBackground[snapshotTheme], cacheBust: true, pixelRatio: 2,
+        filter: node => !(node instanceof HTMLElement && node.id === "suburb-cohorts"),
+      });
       unchanged();
       if (!blob) throw new Error("No image produced");
       if (copy && navigator.clipboard?.write && "ClipboardItem" in window) {
@@ -210,7 +262,12 @@ export default function SalesExplorer() {
     <div className="dashboard-toolbar">
       <div className="suburb-selection">
         <SuburbPicker suburbs={suburbs} selected={selected} onSelect={chooseSuburb} />
-        <div className="comparison-selection"><SuburbPicker suburbs={suburbs} selected={compared} onSelect={chooseComparison} id="comparison-suburb-search" label="Compare" emptyLabel="Add suburb" excludedKey={suburbKey} />{compared && <button className="remove-comparison" type="button" aria-label="Remove comparison suburb" onClick={clearComparison}>×</button>}</div>
+        <div className="comparison-selection">
+          <a className="picker-trigger cohort-jump" href="#suburb-cohorts">
+            <span>Compare</span><strong>{compared ? suburbName(compared.suburb) : "Choose cohort peer"}</strong><span aria-hidden="true">↓</span>
+          </a>
+          {compared && <button className="remove-comparison" type="button" aria-label="Remove comparison suburb" onClick={clearComparison}>×</button>}
+        </div>
       </div>
       <div className="toolbar-filters">
         <fieldset className="filter-group"><legend>Window</legend><div className="segmented" aria-label="Calendar-month window">{periods.map((value, index) => <button key={value} type="button" aria-pressed={periodIndex === index} onClick={() => choosePeriod(index)}>{value}m</button>)}</div></fieldset>
@@ -225,9 +282,12 @@ export default function SalesExplorer() {
     {error && <div className="service-error" role="alert"><span>{error}</span><button type="button" onClick={retryRequest}>Retry</button></div>}
     <div className="dashboard-snapshot" data-snapshot-theme={snapshotTheme} ref={snapshotRef} aria-busy={loading}>
       <header className="dashboard-title"><div><h1>{selected ? selectedLabel : "House sales"}{compared && ` vs ${comparedLabel}`}<span>{selected?.canonical_postcode}{compared && ` / ${compared.canonical_postcode}`}</span></h1><div className="context-chips"><span>{periodLabel(range)}</span><span>{bedroom === "all" ? "All bedrooms" : `${bedroom} bedrooms`}</span><span>Current month to date</span><details className="coverage-info"><summary>Coverage ⓘ</summary><span>Recorded observations. Coverage varies by suburb and period; prices use disclosed amounts.</span></details></div></div><span className="update-status" role="status">{loading ? "Loading…" : error ? "Unavailable" : compared ? "Comparing 2 suburbs" : `${number.format(Number(current?.series[0]?.insights.summary.sale_count ?? 0))} recorded sales`}</span></header>
-      {!error && <>
-      {chartSeries.map((item, index) => <div className="suburb-metrics" key={item.key}>{compared && <h2 className={`series-heading ${index ? "secondary-series" : "primary-series"}`}>{item.label}</h2>}<SummaryMetrics insights={current?.series.find(data => data.key === item.key)?.insights ?? null} loading={loading} label={item.label} /></div>)}
+      {!error && chartSeries.map((item, index) => <div className="suburb-metrics" key={item.key}>{compared && <h2 className={`series-heading ${index ? "secondary-series" : "primary-series"}`}>{item.label}</h2>}<SummaryMetrics insights={current?.series.find(data => data.key === item.key)?.insights ?? null} loading={loading} label={item.label} /></div>)}
+      <SuburbCohortComparison cohort={cohort} anchorLabel={selectedLabel} basis={cohortBasis} comparisonKey={comparisonKey}
+        error={currentCohort?.error ?? null} onBasisChange={chooseCohortBasis} onCompare={chooseComparison}
+        onRetry={() => setCohortRetry(value => value + 1)} />
 
+      {!error && <>
       <div className="chart-controls"><label><input type="checkbox" checked={showAverage} onChange={event => setShowAverage(event.target.checked)} /> Average price</label><span>{pinnedMonth ? "Month pinned" : "Select a month"}</span></div>
       <MonthlyCharts series={chartSeries} loading={loading} showAverage={showAverage} activeMonth={focusedMonth} onMonthFocus={focusMonth} onMonthSelect={pinMonth} />
       <SuburbHeatmap />
@@ -317,15 +377,16 @@ function MonthReadout({ month, label, loading, pinned, onClear }: { month: Month
   return <div className="month-readout" aria-label={label ? `${label} selected month details` : "Selected month details"}><strong>{label && <span>{label} · </span>}{loading || !month ? "Month details" : monthLabel(month.month)}</strong><dl><div><dt>Recorded sales</dt><dd>{loading || !month ? "—" : number.format(month.sales)}</dd></div><div><dt>Median</dt><dd>{loading ? "—" : displayMoney(month?.median ?? null)}</dd></div><div><dt>Average</dt><dd>{loading ? "—" : displayMoney(month?.average ?? null)}</dd></div><div><dt>Price range</dt><dd>{loading || month?.minimum == null ? "—" : `${displayMoney(month.minimum)} – ${displayMoney(month.maximum)}`}</dd></div></dl>{pinned && <button type="button" onClick={onClear}>Clear selection</button>}{month && !month.observed && <span className="month-empty">No recorded observations</span>}</div>;
 }
 
-function SuburbPicker({ suburbs, selected, onSelect, id = "suburb-search", label = "Suburb", emptyLabel = "Loading suburbs…", excludedKey }: { suburbs: Suburb[]; selected: Suburb | null; onSelect: (suburb: Suburb) => void; id?: string; label?: string; emptyLabel?: string; excludedKey?: string | null }) {
+function SuburbPicker({ suburbs, selected, onSelect }: { suburbs: Suburb[]; selected: Suburb | null; onSelect: (suburb: Suburb) => void }) {
   const [query, setQuery] = useState("");
   const details = useRef<HTMLDetailsElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const matches = useMemo(() => {
     const search = query.trim().toLowerCase();
-    const available = suburbs.filter(suburb => suburb.suburb_key !== excludedKey);
-    return (search ? available.filter(suburb => `${suburb.suburb} ${suburb.canonical_postcode}`.toLowerCase().includes(search)) : available.sort((a, b) => Number(b.sale_count) - Number(a.sale_count))).slice(0, 10);
-  }, [suburbs, query, excludedKey]);
+    return (search ? suburbs.filter(suburb => `${suburb.suburb} ${suburb.canonical_postcode}`.toLowerCase().includes(search))
+      : suburbs.slice().sort((a, b) => Number(b.sale_count) - Number(a.sale_count))).slice(0, 10);
+  }, [suburbs, query]);
   function choose(suburb: Suburb) { onSelect(suburb); setQuery(""); if (details.current) { details.current.open = false; details.current.querySelector("summary")?.focus(); } }
-  return <details className="suburb-picker" ref={details} onToggle={event => { if (event.currentTarget.open) input.current?.focus(); }}><summary className="picker-trigger" aria-label={`${label}: ${selected ? suburbName(selected.suburb) : emptyLabel}`}><span>{label}</span><strong>{selected ? suburbName(selected.suburb) : emptyLabel}</strong><span aria-hidden="true">⌄</span></summary><div className="picker-panel"><label className="sr-only" htmlFor={id}>{label === "Compare" ? "Search comparison suburb or postcode" : "Search suburb or postcode"}</label><input id={id} ref={input} type="search" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape" && details.current) { details.current.open = false; details.current.querySelector("summary")?.focus(); } if (event.key === "Enter" && matches[0]) choose(matches[0]); }} placeholder="Suburb or postcode" autoComplete="off" /><div className="picker-results">{matches.map(suburb => <button type="button" key={suburb.suburb_key} aria-pressed={selected?.suburb_key === suburb.suburb_key} onClick={() => choose(suburb)}><strong>{suburbName(suburb.suburb)}</strong><span>{suburb.canonical_postcode}</span></button>)}</div>{!matches.length && <p className="picker-empty">No matching suburb</p>}</div></details>;
+  const label = selected ? suburbName(selected.suburb) : "Loading suburbs…";
+  return <details className="suburb-picker" ref={details} onToggle={event => { if (event.currentTarget.open) input.current?.focus(); }}><summary className="picker-trigger" aria-label={`Anchor suburb: ${label}`}><span>Anchor</span><strong>{label}</strong><span aria-hidden="true">⌄</span></summary><div className="picker-panel"><label className="sr-only" htmlFor="suburb-search">Search suburb or postcode</label><input id="suburb-search" ref={input} type="search" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape" && details.current) { details.current.open = false; details.current.querySelector("summary")?.focus(); } if (event.key === "Enter" && matches[0]) choose(matches[0]); }} placeholder="Suburb or postcode" autoComplete="off" /><div className="picker-results">{matches.map(suburb => <button type="button" key={suburb.suburb_key} aria-pressed={selected?.suburb_key === suburb.suburb_key} onClick={() => choose(suburb)}><strong>{suburbName(suburb.suburb)}</strong><span>{suburb.canonical_postcode}</span></button>)}</div>{!matches.length && <p className="picker-empty">No matching suburb</p>}</div></details>;
 }

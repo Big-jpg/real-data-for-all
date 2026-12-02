@@ -16,6 +16,7 @@ export const compactMoney = new Intl.NumberFormat("en-AU", { style: "currency", 
 export const periods = [6, 12, 18, 24, 30] as const;
 export const asNumber = (value: Value) => value == null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
 export const displayMoney = (value: Value) => asNumber(value) == null ? "—" : money.format(asNumber(value)!);
+export const suburbName = (name: string) => name.toLowerCase().replace(/\b\w/g, character => character.toUpperCase());
 export const monthLabel = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-AU", { month: "short", year: "numeric", timeZone: "UTC" });
 export const periodLabel = (range: DateRange) => `${monthLabel(range.from)} – ${monthLabel(range.to)}`;
 
