@@ -92,11 +92,12 @@ export function SuburbCohortComparison({ cohort, anchorLabel, basis, comparisonK
                   <th scope="row">{anchorLabel}<small>Anchor · {anchor.postcode}</small></th>
                   <td>{number.format(anchor.sales)}</td><td>{displayMoney(anchor.median)}</td><td>{number.format(anchor.priced)}</td>
                 </tr>
-                {peers.map(peer => <tr key={peer.key} data-active={comparisonKey === peer.key}>
+                {peers.map(peer => <tr key={peer.key} className="cohort-peer-row" data-active={comparisonKey === peer.key}>
                   <th scope="row">
-                    <button type="button" aria-label={`Compare ${anchorLabel} with ${suburbName(peer.suburb)}`}
-                      aria-pressed={comparisonKey === peer.key} onClick={() => onCompare(peer.key)}>{suburbName(peer.suburb)}</button>
+                    {suburbName(peer.suburb)}
                     <small>{peer.postcode}</small>
+                    <button type="button" className="cohort-row-select" aria-label={`Compare ${anchorLabel} with ${suburbName(peer.suburb)}`}
+                      aria-pressed={comparisonKey === peer.key} onClick={() => onCompare(peer.key)} />
                   </th>
                   <td>{number.format(peer.sales)}<small>{gapText(peer.sales, anchor.sales)}</small></td>
                   <td>{displayMoney(peer.median)}
