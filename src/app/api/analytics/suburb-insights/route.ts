@@ -46,7 +46,7 @@ export async function GET(request:Request){
       GROUP BY p.current_from,p.current_to,p.prior_from,p.prior_to`;
     const bedroomSegments=await sql`SELECT bedrooms AS segment_label,count(*)::bigint sale_count,
       percentile_cont(.5) WITHIN GROUP(ORDER BY price_aud) FILTER(WHERE price_aud IS NOT NULL)::bigint median_price_aud
-      FROM suburb_sale_facts WHERE suburb_key=${suburb_key} AND ${dateRange} AND bedrooms BETWEEN 1 AND 6 ${bedroomFilter}
+      FROM suburb_sale_facts WHERE suburb_key=${suburb_key} AND ${dateRange} AND bedrooms BETWEEN 1 AND 6
       GROUP BY bedrooms ORDER BY bedrooms`;
     return Response.json({summary,rolling,bedrooms:bedroomSegments,meta:{source:"motherduck",scope:{property_type:"House",postcode_from:"6000",postcode_to:"6200"},filters:parsed.data}},
       {headers:{"Cache-Control":"public, s-maxage=3600, stale-while-revalidate=86400"}});

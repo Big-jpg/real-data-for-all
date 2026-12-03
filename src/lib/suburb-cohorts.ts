@@ -1,4 +1,4 @@
-import { asNumber, type Value } from "./market-view";
+import { asNumber, minimumPricedSales, variance, type Value } from "./market-view";
 
 export type CohortBasis = "sales" | "price" | "combined";
 export type CohortRow = {
@@ -8,9 +8,12 @@ export type CohortRow = {
   sale_count: number | string;
   priced_sales: number | string;
   median_price_aud: Value;
+  prior_sale_count?: number | string;
+  prior_priced_sales?: number | string;
+  prior_median_price_aud?: Value;
 };
 
-export const minimumPricedSales = 10;
+export { minimumPricedSales } from "./market-view";
 const sampleSize = 5;
 
 function metrics(row: CohortRow) {
@@ -31,6 +34,19 @@ export type FrontierPeer = CohortPeer & { priceGap: number; onFrontier: boolean 
 function hasPriceSample(row: CohortMetrics): row is CohortMetrics & { median: number } {
   return row.priced >= minimumPricedSales && row.median !== null && row.median > 0;
 }
+
+export function marketMovement(rows: CohortRow[]) {
+  return rows.flatMap(row => {
+    const current = metrics(row);
+    const prior = asNumber(row.prior_median_price_aud ?? null);
+    const priorPriced = Number(row.prior_priced_sales ?? 0);
+    if (!hasPriceSample(current) || prior === null || prior <= 0 || priorPriced < minimumPricedSales) return [];
+    const change = variance(current.median, prior);
+    return change === null ? [] : [{ ...current, priorPriced, change }];
+  }).sort((a, b) => a.median - b.median || a.key.localeCompare(b.key));
+}
+
+export type MarketMovement = ReturnType<typeof marketMovement>[number];
 
 // Equal proportional gaps count equally in either direction (e.g. twice or half).
 const logGap = (value: number, anchor: number) => Math.log(Math.max(value, anchor) / Math.min(value, anchor));
