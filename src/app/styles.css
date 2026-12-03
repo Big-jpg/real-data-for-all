@@ -44,7 +44,8 @@ details > summary::marker { content: ""; }
 .suburb-selection { display: flex; flex-wrap: wrap; flex: 1 1 460px; gap: 10px; min-width: 0; }
 .suburb-selection > .suburb-picker { flex: 1 1 200px; min-width: 0; }
 .comparison-selection { display: flex; align-items: center; flex: 1 1 200px; min-width: 0; gap: 5px; }
-.cohort-jump { flex: 1; min-width: 0; color: var(--ink); text-decoration: none; }
+.comparison-selection > .suburb-picker { flex: 1; min-width: 0; }
+.comparison-selection .picker-panel { left: auto; right: 0; }
 .remove-comparison { flex: 0 0 30px; min-height: 36px; padding: 4px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 18px; }
 .remove-comparison:hover { color: var(--rose-dark); border-color: var(--accent); }
 .picker-trigger { display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; min-height: 43px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); text-align: left; font-size: 13px; font-weight: 600; }
@@ -63,6 +64,8 @@ details > summary::marker { content: ""; }
 .picker-results button > span:last-child, .picker-results button small { color: var(--muted); font-size: 10px; }
 .picker-empty { padding: 18px 9px; color: var(--muted); font-size: 12px; }
 .toolbar-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.calendar-filter { display: grid; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.calendar-filter select { min-height: 37px; padding: 6px 10px; border: 1px solid var(--line); background: var(--surface); }
 .filter-group { min-width: 0; }
 .filter-group > label, .filter-group > span, .filter-group > legend { display: block; margin-bottom: 5px; color: var(--muted); font-size: 10px; font-weight: 600; }
 .filter-group fieldset, fieldset.filter-group { margin: 0; padding: 0; border: 0; }
@@ -103,6 +106,7 @@ details > summary::marker { content: ""; }
 .metric-delta { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; color: var(--muted); font-size: 10px; font-weight: 600; }
 .metric-delta strong { color: var(--positive); font-weight: 600; }
 .metric-delta.decrease strong { color: var(--negative); }
+.metric-delta.neutral strong { color: var(--ink); }
 .positive { color: var(--positive); }
 .negative { color: var(--negative); }
 .coverage-track { height: 4px; margin-top: 12px; overflow: hidden; border-radius: 3px; background: var(--paper-deep); }

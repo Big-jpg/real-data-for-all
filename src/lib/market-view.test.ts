@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { datesFor, monthlyData, monthlySeries, salesCsv, variance, type Insights, type SaleRow } from "./market-view";
+import { datesFor, lowPriceSample, monthlyData, monthlyDisclosureLabel, monthlySalesLabel, monthlySeries, salesCsv, variance, type Insights, type SaleRow } from "./market-view";
 
 function saleRow(overrides: Partial<SaleRow>): SaleRow {
   return {
@@ -56,6 +56,23 @@ describe("market view data contracts", () => {
       from: "2024-02-01",
       to: "2024-02-29",
     });
+  });
+
+  it("ends a complete window at the preceding Perth month end", () => {
+    expect(datesFor(1, new Date("2024-02-29T15:59:59Z"), "complete")).toEqual({ from: "2024-01-01", to: "2024-01-31" });
+    expect(datesFor(1, new Date("2024-02-29T16:00:00Z"), "complete")).toEqual({ from: "2024-02-01", to: "2024-02-29" });
+    expect(datesFor(6, new Date("2026-12-31T16:00:00Z"), "complete")).toEqual({ from: "2026-07-01", to: "2026-12-31" });
+  });
+
+  it("keeps undisclosed, unavailable and absent monthly counts separate", () => {
+    const months = monthlyData([
+      saleRow({ priced_sales: "3", median_price_aud: 850000 }),
+      saleRow({ sale_month: "2026-05-01", sale_count: 0, priced_sales: 0 }),
+      saleRow({ sale_month: "2026-06-01", median_price_aud: 800000 }),
+    ], { from: "2026-04-01", to: "2026-07-31" });
+    expect(months.map(monthlyDisclosureLabel)).toEqual(["3", "0", "Unavailable", "\u2014"]);
+    expect(months.map(monthlySalesLabel)).toEqual(["4", "0", "4", "\u2014"]);
+    expect(months.map(lowPriceSample)).toEqual([true, false, false, false]);
   });
 
   it("distinguishes an absent month from recorded sales with undisclosed prices", () => {
@@ -161,17 +178,17 @@ describe("market view data contracts", () => {
       saleRow({ suburb: "Subiaco", postcode: "6008", sale_month: "2026-05-01", sale_count: 0 }),
       saleRow({ suburb: "Hocking", postcode: "6066", sale_count: 2, median_price_aud: "950000" }),
       saleRow({ suburb: "Subiaco", postcode: "6008", sale_count: 9, median_price_aud: "1500000" }),
-      saleRow({ suburb: "Hocking", postcode: "6065", sale_count: "4", median_price_aud: "900000", average_price_aud: "925000", minimum_price_aud: "800000", maximum_price_aud: "1050000" }),
+      saleRow({ suburb: "Hocking", postcode: "6065", sale_count: "4", priced_sales: "3", median_price_aud: "900000", average_price_aud: "925000", minimum_price_aud: "800000", maximum_price_aud: "1050000" }),
     ];
     const original = rows.slice();
     const csv = salesCsv(rows);
 
     expect(csv).toBe([
-      "suburb,postcode,sale_month,sale_count,median_price_aud,average_price_aud,minimum_price_aud,maximum_price_aud",
-      '"Hocking","6065","2026-04-01","4","900000","925000","800000","1050000"',
-      '"Hocking","6066","2026-04-01","2","950000","","",""',
-      '"Subiaco","6008","2026-04-01","9","1500000","","",""',
-      '"Subiaco","6008","2026-05-01","0","","","",""',
+      "suburb,postcode,sale_month,sale_count,median_price_aud,average_price_aud,minimum_price_aud,maximum_price_aud,priced_sales",
+      '"Hocking","6065","2026-04-01","4","900000","925000","800000","1050000","3"',
+      '"Hocking","6066","2026-04-01","2","950000","","","",""',
+      '"Subiaco","6008","2026-04-01","9","1500000","","","",""',
+      '"Subiaco","6008","2026-05-01","0","","","","",""',
     ].join("\n"));
     expect(salesCsv(rows.slice().reverse())).toBe(csv);
     expect(rows).toEqual(original);
@@ -179,9 +196,9 @@ describe("market view data contracts", () => {
 
   it("quotes CSV cells containing commas, quotation marks and line breaks", () => {
     expect(salesCsv([saleRow({ suburb: 'North, "West"\nPark' })])).toBe([
-      "suburb,postcode,sale_month,sale_count,median_price_aud,average_price_aud,minimum_price_aud,maximum_price_aud",
-      '"North, ""West""\nPark","6065","2026-04-01","4","","","",""',
+      "suburb,postcode,sale_month,sale_count,median_price_aud,average_price_aud,minimum_price_aud,maximum_price_aud,priced_sales",
+      '"North, ""West""\nPark","6065","2026-04-01","4","","","","",""',
     ].join("\n"));
-    expect(salesCsv([])).toBe("suburb,postcode,sale_month,sale_count,median_price_aud,average_price_aud,minimum_price_aud,maximum_price_aud");
+    expect(salesCsv([])).toBe("suburb,postcode,sale_month,sale_count,median_price_aud,average_price_aud,minimum_price_aud,maximum_price_aud,priced_sales");
   });
 });

@@ -7,7 +7,7 @@ import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { tooltip } from "@tanstack/charts/tooltip";
 import {
-  asNumber, compactMoney, displayMoney, number, periodLabel,
+  asNumber, compactMoney, displayMoney, lowPriceSample, monthlyDisclosureLabel, monthlySalesLabel, number, periodLabel,
   type BedroomFilter, type MarketSeries, type MonthlyDatum,
 } from "@/lib/market-view";
 
@@ -88,7 +88,9 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
           return [
             { label: `${prefix}Median`, value: displayMoney(month?.median ?? null), color: item.color },
             ...(showAverage ? [{ label: `${prefix}Average`, value: displayMoney(month?.average ?? null), color: comparing ? item.color : "var(--secondary)" }] : []),
-            { label: `${prefix}Recorded sales`, value: countFormat(month?.sales ?? 0) },
+            { label: `${prefix}Recorded sales`, value: monthlySalesLabel(month) },
+            { label: `${prefix}Disclosed prices`, value: monthlyDisclosureLabel(month) },
+            ...(lowPriceSample(month) ? [{ label: `${prefix}Price sample`, value: "Small sample" }] : []),
             ...(!month?.observed ? [{ label: `${prefix}Coverage`, value: "No recorded observations" }] : []),
           ];
         }) : [] };
@@ -115,7 +117,8 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
           const month = item.byMonth.get(focused.month);
           const prefix = comparing ? `${item.label} · ` : "";
           return [
-            { label: `${prefix}Recorded sales`, value: countFormat(month?.sales ?? 0), color: item.color },
+            { label: `${prefix}Recorded sales`, value: monthlySalesLabel(month), color: item.color },
+            { label: `${prefix}Disclosed prices`, value: monthlyDisclosureLabel(month) },
             { label: `${prefix}Median`, value: displayMoney(month?.median ?? null) },
             ...(!month?.observed ? [{ label: `${prefix}Coverage`, value: "No recorded observations" }] : []),
           ];
@@ -142,10 +145,10 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
     <section className="chart-card volume-card" aria-busy={loading}>
       <div className="card-top"><div className="chart-heading"><span className="chart-kicker">Monthly activity</span><h3>Recorded sales</h3></div><div className="chart-values">{monthlySeries.map(item => {
         const selected = selectedMonth ? item.byMonth.get(selectedMonth) : undefined;
-        return <div className="chart-value" key={item.key}>{selected ? countFormat(selected.sales) : "—"}<span>{comparing ? `${item.label} · ` : ""}{selected?.label ?? "Sales"}</span></div>;
+        return <div className="chart-value" key={item.key}>{monthlySalesLabel(selected)}<span>{comparing ? `${item.label} · ` : ""}{selected?.label ?? "Sales"}</span></div>;
       })}</div></div>
       <div className="chart-legend">{monthlySeries.map(item => <SeriesKey key={item.key} label={comparing ? item.label : "Sales per month"} color={item.color} />)}</div>
-      {loading ? <ChartLoading /> : <Chart definition={volumeDefinition} className="chart-host" height={270} ariaLabel={`Recorded House sales by month for ${names}`} ariaDescription="Arrow keys move between months. Enter selects a month. Zero means no recorded observations. Suburbs have separate bars on the same sales scale." onFocusChange={point => onMonthFocus(point?.datum.month ?? null)} onSelect={point => { if (point) onMonthSelect(point.datum.month); }} />}
+      {loading ? <ChartLoading /> : <Chart definition={volumeDefinition} className="chart-host" height={270} ariaLabel={`Recorded House sales by month for ${names}`} ariaDescription="Arrow keys move between months. Enter selects a month. Months without recorded observations are identified in the readout and table. Suburbs have separate bars on the same sales scale." onFocusChange={point => onMonthFocus(point?.datum.month ?? null)} onSelect={point => { if (point) onMonthSelect(point.datum.month); }} />}
     </section>
   </div>;
 }

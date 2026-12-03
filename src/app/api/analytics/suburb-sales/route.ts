@@ -29,6 +29,7 @@ export async function GET(request: Request) {
     const toFilter=input.to?sql.unsafe(`AND f.sold_date<=DATE '${input.to}'`):sql``;
     const rows=await sql`SELECT d.suburb,d.canonical_postcode postcode,date_trunc('month',f.sold_date)::date sale_month,
         count(*)::bigint sale_count,
+        count(f.price_aud)::bigint priced_sales,
         percentile_cont(.5) WITHIN GROUP(ORDER BY f.price_aud) FILTER(WHERE f.price_aud IS NOT NULL)::bigint median_price_aud,
         avg(f.price_aud) FILTER(WHERE f.price_aud IS NOT NULL)::bigint average_price_aud,
         min(f.price_aud) FILTER(WHERE f.price_aud IS NOT NULL)::bigint minimum_price_aud,

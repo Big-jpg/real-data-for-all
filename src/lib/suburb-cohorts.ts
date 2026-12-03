@@ -1,4 +1,4 @@
-import { asNumber, type Value } from "./market-view";
+import { asNumber, minimumPricedSales, type Value } from "./market-view";
 
 export type CohortBasis = "sales" | "price" | "combined";
 export type CohortRow = {
@@ -10,7 +10,7 @@ export type CohortRow = {
   median_price_aud: Value;
 };
 
-export const minimumPricedSales = 10;
+export { minimumPricedSales } from "./market-view";
 const sampleSize = 5;
 
 function metrics(row: CohortRow) {

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { chromium } from "playwright-core";
 
 // Local frontend smoke with synthetic API fixtures; never queries the serving database.
 // Start the dev server, then run: node scripts/check-suburb-comparison.mjs http://127.0.0.1:3012
 const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:3012");
 assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(baseUrl.hostname), "Use a local development server");
-const output = path.resolve("deliverables/suburb-comparison");
-await fs.mkdir(output, { recursive: true });
+const output = await fs.mkdtemp(path.join(os.tmpdir(), "perth-house-smoke-"));
 const suburbs = [
   { suburb_key: "hocking-6065", suburb: "HOCKING", canonical_postcode: "6065", sale_count: 1200 },
   { suburb_key: "alkimos-6038", suburb: "ALKIMOS", canonical_postcode: "6038", sale_count: 800 },
@@ -39,6 +39,7 @@ function rowsFor(query) {
       const median = unpriced ? null : (comparison ? 2_000_000 : 1_000_000) + index * 10_000;
       result.push({ suburb: suburb.suburb, postcode: suburb.canonical_postcode,
         sale_month: cursor.toISOString().slice(0, 10), sale_count: (comparison ? 20 : 10) + index % 4,
+        priced_sales: unpriced ? 0 : index === 0 ? 3 : 10,
         median_price_aud: median, average_price_aud: median == null ? null : median + 25_000,
         minimum_price_aud: median == null ? null : median - 100_000,
         maximum_price_aud: median == null ? null : median + 100_000 });
@@ -67,7 +68,7 @@ function insightsFor(query) {
       current_sale_count: count, current_priced_sales: priced.length,
       current_median_price_aud: median, prior_sale_count: Math.round(count * 0.8),
       prior_priced_sales: priced.length, prior_median_price_aud: median == null ? null : median - 50_000 } : null,
-    bedrooms: rows.length ? [3, 4].filter(value => !query.has("bedrooms") || String(value) === query.get("bedrooms"))
+    bedrooms: rows.length ? [3, 4]
       .map(value => ({ segment_label: value, sale_count: query.get("suburb_key") === "alkimos-6038" ? value * 20 : value * 10,
         median_price_aud: median })) : [],
   };
@@ -84,6 +85,9 @@ await context.route("**/*", async route => {
   const query = url.searchParams;
   requests.push({ endpoint: url.pathname, filters: Object.fromEntries(query) });
   if (url.pathname.endsWith("/suburbs")) return route.fulfill({ json: { data: suburbs } });
+  if (url.pathname.endsWith("/suburb-cohorts")) return route.fulfill({ json: { data: [{ ...suburbs[0], priced_sales: 30, median_price_aud: 1000000 }] } });
+  if (url.pathname.endsWith("/postcode-peers") || url.pathname.endsWith("/annual-repeat-sales")) return route.fulfill({ json: { data: [] } });
+  if (url.pathname.endsWith("/sales-heatmap")) return route.fulfill({ json: { data: [], meta: { firstMonth: null, latestMonth: null, month: null, window: 3 } } });
   if (delayComparison && query.get("suburb_key") === "alkimos-6038") {
     delayStarted?.();
     await delayedRequest;
@@ -121,7 +125,7 @@ try {
   assert.equal(await page.locator(".volume-card svg").count(), 1);
   const singleGeometry = await chartGeometry(".volume-card");
 
-  await page.locator('summary[aria-label="Compare: Add suburb"]').click();
+  await page.locator('summary[aria-label="Compare: Choose suburb"]').click();
   assert.equal(await page.locator(".comparison-selection .picker-results").getByRole("button", { name: /Hocking/ }).count(), 0);
   await page.getByRole("searchbox", { name: "Search comparison suburb or postcode", exact: true }).fill("Alkimos");
   await page.locator(".comparison-selection .picker-results").getByRole("button", { name: "Alkimos 6038", exact: true }).click();
@@ -146,13 +150,14 @@ try {
   assert.equal(periodGeometry.filter(node => node.tag === "path" && ["var(--accent)", "var(--secondary)"].includes(node.fill)).length, 8);
   assert.ok(priceGeometry.some(node => node.stroke === "var(--accent)" && node.dash), "Primary average is dashed");
   assert.ok(priceGeometry.some(node => node.stroke === "var(--secondary)" && node.dash), "Comparison average is dashed");
-  await page.locator(".data-table summary").click();
-  assert.equal(await page.locator(".data-table tbody tr").count(), 24);
-  assert.equal(await page.locator(".data-table tbody tr").filter({ hasText: "Alkimos" }).count(), 12);
-  assert.ok((await page.locator(".data-table tbody").innerText()).includes("$2,110,000"));
+  const monthlyTable = page.locator("details.data-table").filter({ hasText: "Monthly data" });
+  await monthlyTable.locator("summary").click();
+  assert.equal(await monthlyTable.locator("tbody tr").count(), 24);
+  assert.equal(await monthlyTable.locator("tbody tr").filter({ hasText: "Alkimos" }).count(), 12);
+  assert.ok((await monthlyTable.locator("tbody").innerText()).includes("$2,110,000"));
   const firstMonth = requests.find(request => request.filters.suburb_key === "hocking-6065").filters.from;
   const firstLabel = new Date(`${firstMonth}T00:00:00Z`).toLocaleDateString("en-AU", { month: "short", year: "numeric", timeZone: "UTC" });
-  await page.locator(".data-table tbody tr").filter({ hasText: "Hocking" }).getByRole("button", { name: firstLabel, exact: true }).click();
+  await monthlyTable.locator("tbody tr").filter({ hasText: "Hocking" }).getByRole("button", { name: firstLabel, exact: true }).click();
   assert.match(await page.locator(".chart-controls").innerText(), /Month pinned/);
   assert.ok((await page.locator(".month-readout").filter({ hasText: "Hocking" }).innerText()).includes("$1,000,000"));
   assert.ok((await page.locator(".month-readout").filter({ hasText: "Alkimos" }).innerText()).includes("$2,000,000"));
@@ -172,6 +177,7 @@ try {
   await csv.saveAs(csvPath);
   const csvText = await fs.readFile(csvPath, "utf8");
   assert.ok(csvText.includes('"HOCKING","6065"') && csvText.includes('"ALKIMOS","6038"'));
+  assert.match(csvText, /priced_sales/);
   assert.match(csv.suggestedFilename(), /hocking-6065-vs-alkimos-6038/);
   const pngDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download PNG", exact: true }).click();
@@ -193,17 +199,23 @@ try {
   await ready();
   await page.locator(".toolbar-filters").getByRole("button", { name: "4", exact: true }).click();
   await ready();
-  const shared = requests.slice(sharedStart).filter(request => request.filters.bedrooms === "4");
+  const shared = requests.slice(sharedStart).filter(request => request.filters.bedrooms === "4" && /suburb-(sales|insights)$/.test(request.endpoint));
   assert.equal(shared.length, 4);
   assert.equal(new Set(shared.map(request => JSON.stringify({ from: request.filters.from, to: request.filters.to,
     months: request.filters.months, bedrooms: request.filters.bedrooms }))).size, 1);
   assert.ok(shared.every(request => request.filters.months === "6"));
-  assert.equal(await page.locator(".data-table tbody tr").count(), 12);
+  assert.equal(await monthlyTable.locator("tbody tr").count(), 12);
+  assert.equal((await chartGeometry(".bedroom-card")).filter(node => node.tag === "path" && ["var(--accent)", "var(--secondary)"].includes(node.fill)).length, 4);
+  const previousEnd = shared[0].filters.to;
+  await page.getByLabel("Calendar months").selectOption("complete");
+  await ready();
+  assert.ok(requests.filter(request => request.endpoint.endsWith("/suburb-sales")).at(-1).filters.to < previousEnd);
+  assert.match(await page.locator("h1").innerText(), /Hocking vs Alkimos/);
 
   await page.getByRole("button", { name: "Remove comparison suburb", exact: true }).click();
   await ready();
   assert.equal(await page.locator(".suburb-metrics").count(), 1);
-  assert.equal(await page.locator(".data-table tbody tr").count(), 6);
+  assert.equal(await monthlyTable.locator("tbody tr").count(), 6);
 
   delayComparison = true;
   delayedRequest = new Promise(resolve => { releaseDelayed = resolve; });
@@ -227,7 +239,7 @@ try {
   assert.ok(await page.getByRole("button", { name: "Download PNG", exact: true }).isDisabled());
   await page.locator(".export-menu summary").click();
   failComparison = false;
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).first().click();
   await ready();
   assert.equal(await page.locator(".suburb-metrics").count(), 2);
 
@@ -237,10 +249,13 @@ try {
   await compare("Emptyvale");
   await ready();
   assert.ok((await page.locator(".month-readout").filter({ hasText: "Emptyvale" }).innerText()).includes("No recorded observations"));
-  assert.equal(await page.locator(".data-table tbody tr").count(), 12);
-  await page.locator('summary[aria-label="Suburb: Hocking"]').click();
+  assert.equal(await monthlyTable.locator("tbody tr").count(), 12);
+  await page.locator('summary[aria-label="Anchor suburb: Hocking"]').click();
   await page.getByRole("searchbox", { name: "Search suburb or postcode", exact: true }).fill("Unpriced");
   await page.locator(".suburb-selection > .suburb-picker .picker-results").getByRole("button", { name: "Unpriced 6000", exact: true }).click();
+  await ready();
+  assert.match(await page.locator("h1").innerText(), /^Unpriced vs Emptyvale/);
+  await page.getByRole("button", { name: "Remove comparison suburb", exact: true }).click();
   await ready();
   assert.equal(await page.locator(".price-card svg").count(), 0);
   assert.match(await page.locator(".price-card .chart-empty").innerText(), /No disclosed prices/);
