@@ -409,7 +409,7 @@ details > summary::marker { content: ""; }
   .picker-trigger > strong { font-size: 12px; }
   .picker-trigger > span:last-child { font-size: 10px; }
   .export-menu > summary { min-height: 40px; padding: 9px; }
-  .export-panel { width: min(250px, calc(100vw - 26px)); }
+  .export-panel { left: 0; right: auto; width: min(250px, calc(100vw - 26px)); }
   .toolbar-filters { justify-content: flex-start; gap: 10px 14px; }
   .segmented { gap: 1px; padding: 2px; }
   .segmented button { min-width: 31px; min-height: 30px; padding: 5px 7px; font-size: 10px; }
