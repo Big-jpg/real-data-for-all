@@ -25,8 +25,8 @@ function ChartLoading() {
   return <div className="chart-placeholder" role="status" aria-label="Loading chart"><span /></div>;
 }
 
-function SeriesKey({ label, color, average = false, prior = false }: { label: string; color: string; average?: boolean; prior?: boolean }) {
-  return <span className={`legend-key series-key${average ? " average-series-key" : ""}${prior ? " prior-series-key" : ""}`} style={{ "--series-color": color } as CSSProperties}>{label}</span>;
+function SeriesKey({ label, color, average = false, prior = false, dashed = false }: { label: string; color: string; average?: boolean; prior?: boolean; dashed?: boolean }) {
+  return <span className={`legend-key series-key${average || dashed ? " average-series-key" : ""}${prior ? " prior-series-key" : ""}`} style={{ "--series-color": color } as CSSProperties}>{label}</span>;
 }
 
 function priceDomain(values: (number | null)[]): [number, number] {
@@ -50,7 +50,7 @@ type SeriesMonthlyDatum = MonthlyDatum & { seriesKey: string; seriesLabel: strin
 export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMonthFocus, onMonthSelect }: MonthlyChartsProps) {
   const comparing = series.length > 1;
   const months = useMemo(() => [...new Map(series.flatMap(item => item.months).map(month => [month.month, month])).values()].sort((left, right) => left.month.localeCompare(right.month)), [series]);
-  const monthlySeries = useMemo(() => series.map((item, index) => ({ ...item, color: seriesColor(index), byMonth: new Map(item.months.map(month => [month.month, month])) })), [series]);
+  const monthlySeries = useMemo(() => series.map((item, index) => ({ ...item, color: seriesColor(index), secondary: index > 0, byMonth: new Map(item.months.map(month => [month.month, month])) })), [series]);
   const data = useMemo<SeriesMonthlyDatum[]>(() => monthlySeries.flatMap(item => item.months.map(month => ({ ...month, seriesKey: item.key, seriesLabel: item.label, color: item.color }))), [monthlySeries]);
 
   const priceDefinition = useMemo<ChartDefinition<MonthlyDatum, string, number>>(() => {
@@ -68,8 +68,8 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
         fillOpacity: 0.12,
       })] : []),
       ...monthlySeries.flatMap(item => [
-        lineY(item.months, { id: `${item.label} · Median`, x: "month", y: "median", key: "month", stroke: item.color, strokeWidth: 3, lineCap: "round", lineJoin: "round", points: true }),
-        ...(showAverage ? [lineY(item.months, { id: `${item.label} · Average`, x: "month", y: "average", key: "month", stroke: comparing ? item.color : "var(--secondary)", strokeWidth: 2, strokeDasharray: "5 4", lineCap: "round", points: true })] : []),
+        lineY(item.months, { id: `${item.label} · Median`, x: "month", y: "median", key: "month", stroke: item.color, strokeWidth: 3, strokeDasharray: item.secondary ? "9 5" : undefined, lineCap: "round", lineJoin: "round", points: true }),
+        ...(showAverage ? [lineY(item.months, { id: `${item.label} · Average`, x: "month", y: "average", key: "month", stroke: comparing ? item.color : "var(--secondary)", strokeWidth: 2, strokeDasharray: item.secondary ? "6 4 1 4" : "2 4", lineCap: "round", points: true })] : []),
       ]),
       ruleX(activeMonth ? [activeMonth] : [], { stroke: "var(--muted)", strokeWidth: 1, strokeDasharray: "3 4", strokeOpacity: 0.55 }),
     ];
@@ -137,7 +137,7 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
         return <div className="chart-value" key={item.key}>{displayMoney(selected?.median ?? null)}<span>{comparing ? `${item.label} · ` : ""}{selected?.label ?? "Median"}</span></div>;
       })}</div></div>
       <div className="chart-legend">{monthlySeries.map(item => <Fragment key={item.key}>
-        <SeriesKey label={`${comparing ? `${item.label} · ` : ""}Median`} color={item.color} />
+        <SeriesKey label={`${comparing ? `${item.label} · ` : ""}Median`} color={item.color} dashed={item.secondary} />
         {showAverage && <SeriesKey label={`${comparing ? `${item.label} · ` : ""}Average`} color={comparing ? item.color : "var(--secondary)"} average />}
       </Fragment>)}</div>
       {loading ? <ChartLoading /> : !hasPrices ? <div className="chart-empty">No disclosed prices</div> : <Chart definition={priceDefinition} className="chart-host" height={270} ariaLabel={`Monthly sale prices for ${names} in Australian dollars`} ariaDescription="Arrow keys move between recorded price points. Enter selects a month. Months without disclosed prices have gaps. Solid lines show medians; dashed lines show averages." onFocusChange={point => onMonthFocus(point?.datum.month ?? null)} onSelect={point => { if (point) onMonthSelect(point.datum.month); }} />}

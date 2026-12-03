@@ -119,7 +119,6 @@ details > summary::marker { content: ""; }
 .chart-controls > span { padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
 .chart-card { position: relative; min-width: 0; padding: 20px 20px 16px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(155deg, var(--surface), var(--paper)); box-shadow: 0 8px 24px rgb(63 41 40 / 5%); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .chart-card::before { position: absolute; top: 0; right: 18px; left: 18px; height: 2px; border-radius: 0 0 3px 3px; background: linear-gradient(90deg, var(--accent), var(--secondary)); content: ""; opacity: .75; pointer-events: none; }
-.chart-card:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 14px 30px rgb(63 41 40 / 9%); }
 .chart-card > figcaption, .card-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 7px 14px; }
 .chart-card h3 { color: var(--ink); font-size: 20px; line-height: 1.3; letter-spacing: -.015em; }
 .chart-heading { display: grid; gap: 2px; }
@@ -461,4 +460,27 @@ details > summary::marker { content: ""; }
   button, a, summary, .chart-card { transition: none; }
   .chart-card:hover { transform: none; }
   .skeleton, .chart-placeholder > span { animation: none; background: var(--paper-deep); }
+}
+
+.analysis-nav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.analysis-nav button { min-height: 44px; padding: 8px 16px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
+.analysis-nav button[aria-current="page"] { color: var(--rose-dark); border-color: var(--accent); }
+.dashboard-toolbar { background: var(--paper); padding-block: 8px; }
+.explore-view > .export-menu { width: fit-content; margin: 8px 0 0 auto; }
+.discover-view h1, .market-view h1 { color: var(--rose-dark); font-size: clamp(27px, 3.3vw, 39px); margin: 16px 0; }
+.metric-label { margin: 0; font-family: inherit; font-weight: 600; }
+.metric-series + .metric-series { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.metric-series-label { display: block; color: var(--muted); font-size: 12px; }
+.metric-caption, .chart-legend, .month-readout, .month-readout dt,
+.filter-group > legend, .calendar-filter, .picker-results button > span:last-child,
+.heatmap-footnote, .cohort-method, .annual-index-method { font-size: 12px; }
+.picker-results button[data-active="true"] { background: var(--surface-rose); border-color: var(--accent); }
+.heatmap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.heatmap-actions button { min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); background: var(--surface); color: var(--rose-dark); font-size: 12px; }
+@media (min-width: 801px) and (min-height: 660px) {
+  .dashboard-toolbar { position: sticky; top: 0; z-index: 21; }
+}
+@media (max-width: 800px) {
+  .picker-trigger, .toolbar-filters .segmented button, .calendar-filter select, .remove-comparison,
+  .export-menu > summary, .picker-results button, .bedroom-picker button { min-height: 44px; }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { monthLabel, number } from "@/lib/market-view";
+import { monthLabel, number, type Suburb } from "@/lib/market-view";
 
 type Position = number[];
 type PolygonGeometry = { type: "Polygon"; coordinates: Position[][] };
@@ -86,7 +86,12 @@ function numericCount(value: number | string | undefined) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function SuburbHeatmap() {
+export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
+  suburbs: Suburb[];
+  anchorKey: string | null;
+  onExplore: (key: string) => void;
+  onCompare: (key: string) => void;
+}) {
   const [boundaries, setBoundaries] = useState<MappedBoundary[]>([]);
   const [boundaryError, setBoundaryError] = useState("");
   const [rows, setRows] = useState<HeatmapRow[]>([]);
@@ -189,6 +194,7 @@ export function SuburbHeatmap() {
 
   const currentFeature = selectedKey ? featureByKey.get(selectedKey) ?? null : null;
   const currentRow = selectedKey ? rowByKey.get(selectedKey) ?? null : null;
+  const catalogueSuburb = suburbs.find(suburb => suburb.suburb_key === selectedKey);
   const mappedSales = useMemo(() => boundaries.reduce((total, feature) => total + numericCount(rowByKey.get(feature.key)?.sale_count), 0), [boundaries, rowByKey]);
   const latestIndex = latestMonth ? monthIndex(latestMonth) : null;
   const firstIndex = firstMonth ? monthIndex(firstMonth) : null;
@@ -291,10 +297,15 @@ export function SuburbHeatmap() {
         <span className="heatmap-kicker">Suburb details</span>
         {currentFeature ? <>
           <h3>{currentFeature.name}</h3>
-          <span className="heatmap-postcode">Postcode {currentRow?.postcode ?? "—"}</span>
+          <span className="heatmap-postcode">Postcode {catalogueSuburb?.canonical_postcode ?? currentRow?.postcode ?? "—"}</span>
           <strong className="heatmap-detail-value">{loading ? "…" : currentRow ? (metric === "volume" ? number.format(selectedValue) : selectedValue.toFixed(1)) : "—"}</strong>
           <span className="heatmap-detail-label">{metric === "volume" ? "recorded sales" : "sales per month"} · {rangeLabel}</span>
           <span className="heatmap-detail-secondary">{loading ? "Updating map…" : currentRow ? `${number.format(selectedCount)} total recorded sales` : "No captured sales for this suburb and period."}</span>
+          {catalogueSuburb && <div className="heatmap-actions">
+            <button type="button" onClick={() => onExplore(catalogueSuburb.suburb_key)}>Explore this suburb</button>
+            {anchorKey && anchorKey !== catalogueSuburb.suburb_key &&
+              <button type="button" onClick={() => onCompare(catalogueSuburb.suburb_key)}>Compare with anchor</button>}
+          </div>}
         </> : <>
           <h3>Select an area</h3>
           <span className="heatmap-postcode">Postcode and sale activity</span>
