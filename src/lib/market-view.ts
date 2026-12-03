@@ -68,6 +68,27 @@ export function monthlySeries(series: { key: string; label: string; rows: SaleRo
   }));
 }
 
+export function indexMedianPrices(series: MarketSeries[]) {
+  if (series.length !== 2) return null;
+  const [anchor, comparison] = series;
+  const comparisonMonths = new Map(comparison.months.map(month => [month.month, month.median]));
+  const start = anchor.months.find(({ month, median }) => median !== null && median > 0 && (comparisonMonths.get(month) ?? 0) > 0);
+  if (!start || start.median === null) return null;
+  const bases = [start.median, comparisonMonths.get(start.month)!];
+  return {
+    baseMonth: start.month,
+    series: series.map((item, index) => ({
+      ...item,
+      months: item.months.map(month => ({
+        ...month,
+        median: month.month < start.month || month.median === null || month.median <= 0
+          ? null
+          : 100 * month.median / bases[index],
+      })),
+    })),
+  };
+}
+
 export function salesCsv(rows: SaleRow[]): string {
   const columns: (keyof SaleRow)[] = ["suburb", "postcode", "sale_month", "sale_count", "median_price_aud", "average_price_aud", "minimum_price_aud", "maximum_price_aud", "priced_sales"];
   const cell = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;

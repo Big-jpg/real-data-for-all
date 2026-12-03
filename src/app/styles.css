@@ -483,4 +483,46 @@ details > summary::marker { content: ""; }
 @media (max-width: 800px) {
   .picker-trigger, .toolbar-filters .segmented button, .calendar-filter select, .remove-comparison,
   .export-menu > summary, .picker-results button, .bedroom-picker button { min-height: 44px; }
+  .toolbar-filters .segmented { display: flex; flex-wrap: wrap; }
+  .toolbar-filters .segmented button, .remove-comparison, .bedroom-picker button { min-width: 44px; }
+}
+
+.discovery-mode { margin-bottom: 12px; }
+.discovery-market { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.discovery-market h2 { margin: 0; color: var(--rose-dark); }
+.discovery-market header p, .discovery-market figcaption, .discovery-empty, .chart-method, .postcode-ranges figcaption { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.discovery-market figure { margin: 12px 0; }
+.discovery-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 18px; margin-top: 14px; }
+.discovery-filters label { display: grid; gap: 5px; font-size: 12px; }
+.discovery-filters input { width: 100%; min-height: 44px; padding: 7px 10px; border: 1px solid var(--line); background: var(--paper); font: inherit; }
+.discovery-filters p { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.discovery-market .table-scroll { overflow: auto; }
+.discovery-market table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.discovery-market th, .discovery-market td { padding: 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.discovery-market tbody th { min-width: 95px; }
+.discovery-market th small { display: block; color: var(--muted); font-weight: 400; }
+.discovery-market tr[data-active="true"] { background: var(--paper-deep); }
+.discovery-market td button { min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); color: var(--rose-dark); background: var(--paper); }
+.chart-controls { flex-wrap: wrap; justify-content: flex-start; }
+.chart-controls > span:last-child { margin-left: auto; }
+.monthly-data td small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.chart-method { margin: 6px 0; }
+.land-characteristics .chart-method { margin: 12px 18px; }
+.postcode-ranges { display: grid; grid-template-columns: minmax(80px, 130px) minmax(0, 1fr); gap: 7px 12px; padding: 0 18px 14px; margin: 0; }
+.postcode-ranges figcaption { grid-column: 1 / -1; }
+.postcode-range-axis { grid-column: 2; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+.postcode-range-row { display: contents; }
+.postcode-range-row > span { align-self: center; font-size: 12px; }
+.postcode-range-track { min-width: 0; height: 15px; position: relative; background: var(--paper); }
+.postcode-range-track i { position: absolute; top: 50%; transform: translateY(-50%); background: var(--secondary); }
+.postcode-range-row[data-active="true"] i { background: var(--accent); }
+.postcode-range-full { height: 2px; }
+.postcode-range-core { min-width: 1px; height: 5px; }
+.postcode-range-median { width: 9px; height: 9px; margin-left: -4.5px; border: 1px solid var(--surface); border-radius: 50%; }
+.heatmap-fixed-legend { display: grid; gap: 5px; padding: 0; margin: 8px 0 0; list-style: none; font-size: 12px; }
+.heatmap-fixed-legend li { display: flex; align-items: center; gap: 8px; }
+.heatmap-fixed-legend i { display: inline-block; width: 16px; height: 12px; border: 1px solid var(--line); border-radius: 2px; }
+@media (max-width: 800px) {
+  .discovery-mode button, .heatmap-controls button, .heatmap-play, .chart-controls .segmented button { min-width: 44px; min-height: 44px; }
+  .discovery-market { padding: 12px; }
 }

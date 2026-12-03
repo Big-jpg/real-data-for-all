@@ -14,11 +14,13 @@ const suburbs = [
   { suburb_key: "alkimos", suburb: "ALKIMOS", canonical_postcode: "6038", sale_count: 800 },
   { suburb_key: "unpriced", suburb: "UNPRICED", canonical_postcode: "6000", sale_count: 30 },
   { suburb_key: "emptyvale", suburb: "EMPTYVALE", canonical_postcode: "6001", sale_count: 0 },
+  { suburb_key: "pearsall", suburb: "PEARSALL", canonical_postcode: "6065", sale_count: 50 },
 ];
 const requests = [];
 const failures = [];
 let failComparison = false;
 let failInsights = false;
+let failHeatmapMonth = false;
 let delayComparison = false;
 let delayedRequest;
 let releaseDelayed;
@@ -63,7 +65,7 @@ function insightsFor(query) {
   return {
     summary: { sale_count: count, priced_sales: priced.reduce((total, row) => total + row.sale_count, 0),
       median_price_aud: median, average_price_aud: median == null ? null : median + 25_000,
-      land_sample: 0, land_price_correlation: null, median_land_size_sqm: null },
+      land_sample: count ? 21 : 0, land_price_correlation: count ? 0.31 : null, median_land_size_sqm: count ? 500 : null },
     rolling: rows.length ? { current_from: query.get("from"), current_to: query.get("to"),
       prior_from: priorFrom.toISOString().slice(0, 10), prior_to: priorTo.toISOString().slice(0, 10),
       current_sale_count: count, current_priced_sales: priced.length,
@@ -77,6 +79,9 @@ function insightsFor(query) {
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
+await context.addInitScript(() => Object.defineProperty(navigator.clipboard, "write", {
+  value: async items => { document.documentElement.dataset.fixtureClipboard = items[0].types.join(","); },
+}));
 const page = await context.newPage();
 page.on("pageerror", error => failures.push(error.message));
 await context.route("**/*", async route => {
@@ -87,11 +92,23 @@ await context.route("**/*", async route => {
   requests.push({ endpoint: url.pathname, filters: Object.fromEntries(query) });
   if (url.pathname.endsWith("/suburbs")) return route.fulfill({ json: { data: suburbs } });
   if (url.pathname.endsWith("/suburb-cohorts")) return route.fulfill({ json: { data: [
-    { ...suburbs[0], priced_sales: 30, median_price_aud: 1000000 },
+    { ...suburbs[0], priced_sales: 30, median_price_aud: 1000000, prior_sale_count: 100, prior_priced_sales: 25, prior_median_price_aud: 940000 },
+    { ...suburbs[4], priced_sales: 25, median_price_aud: 800000, prior_sale_count: 40, prior_priced_sales: 20, prior_median_price_aud: 740000 },
     { ...suburbs[2], priced_sales: 0, median_price_aud: null },
   ] } });
-  if (url.pathname.endsWith("/postcode-peers") || url.pathname.endsWith("/annual-repeat-sales")) return route.fulfill({ json: { data: [] } });
-  if (url.pathname.endsWith("/sales-heatmap")) return route.fulfill({ json: { data: [], meta: { firstMonth: "2025-01", latestMonth: "2025-03", month: query.get("month") ?? "2025-03", window: 3 } } });
+  if (url.pathname.endsWith("/postcode-peers")) return route.fulfill({ json: { data: [suburbs[0], suburbs[4]].map((row, index) => ({
+    ...row, sale_count: 30, priced_sales: 25, minimum_price_aud: 500000, p10_price_aud: 600000,
+    median_price_aud: 800000 + index * 50000, average_price_aud: 820000, p90_price_aud: 960000,
+    maximum_price_aud: 1000000, sale_count_percentile: 0, median_price_percentile: index * 100,
+  })) } });
+  if (url.pathname.endsWith("/annual-repeat-sales")) return route.fulfill({ json: { data: [] } });
+  if (url.pathname.endsWith("/sales-heatmap")) {
+    const month = query.get("month") ?? "2025-03";
+    const window = Number(query.get("window"));
+    if (failHeatmapMonth && month === "2025-02" && window === 6) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { data: [{ ...suburbs[0], postcode: "6065", sale_count: 12 }],
+      meta: { firstMonth: "2025-01", latestMonth: "2025-03", month, window } } });
+  }
   if (delayComparison && query.get("suburb_key") === "alkimos") {
     delayStarted?.();
     await delayedRequest;
@@ -116,7 +133,7 @@ async function compare(name) {
 async function chartGeometry(selector) {
   return page.locator(`${selector} svg`).evaluateAll(svgs => svgs.flatMap(svg => Array.from(svg.querySelectorAll("path, rect, circle"))
     .map(node => ({ tag: node.tagName, mark: node.closest("[data-mark-id]")?.getAttribute("data-mark-id"),
-      fill: node.getAttribute("fill"), stroke: node.getAttribute("stroke"), d: node.getAttribute("d"),
+      fill: node.getAttribute("fill"), fillOpacity: Number(getComputedStyle(node).fillOpacity), stroke: node.getAttribute("stroke"), d: node.getAttribute("d"),
       x: node.getAttribute("x"), y: node.getAttribute("y"), width: node.getAttribute("width"), height: node.getAttribute("height"),
       cx: node.getAttribute("cx"), cy: node.getAttribute("cy"), dash: node.getAttribute("stroke-dasharray"),
       bounds: { x: node.getBBox().x, y: node.getBBox().y, width: node.getBBox().width, height: node.getBBox().height } }))));
@@ -191,7 +208,28 @@ try {
   await png.saveAs(pngPath);
   assert.match(png.suggestedFilename(), /hocking-vs-alkimos/);
   assert.deepEqual((await fs.readFile(pngPath)).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  await page.getByRole("button", { name: "Copy image" }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.fixtureClipboard === "image/png");
   await page.locator(".export-menu summary").click();
+
+  await page.getByRole("button", { name: "Indexed", exact: true }).click();
+  const priceCard = page.locator(".price-card");
+  await priceCard.getByText(/100 = .*first month/).waitFor();
+  assert.equal(await priceCard.locator(".chart-legend").getByText(/Average/).count(), 0);
+  assert.ok((await chartGeometry(".price-card")).every(mark => !mark.mark?.includes("Average")));
+  assert.equal(await priceCard.locator("svg").count(), 1);
+  await page.getByRole("button", { name: "AUD", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Observed price range" }).check();
+  await priceCard.getByText(/Shading spans/).waitFor();
+  const shading = (await chartGeometry(".price-card")).filter(mark => mark.tag === "path" && mark.fillOpacity === 0.18);
+  assert.deepEqual(new Set(shading.map(mark => mark.fill)), new Set(["var(--accent)", "var(--secondary)"]));
+  await page.getByRole("checkbox", { name: "Observed price range" }).uncheck();
+  const postcodePeers = page.locator(".peer-comparison");
+  await postcodePeers.locator("summary").click();
+  assert.equal(await postcodePeers.locator(".postcode-range-median").count(), 2);
+  assert.ok((await postcodePeers.locator("table").innerText()).includes("$600,000"));
+  await page.locator(".land-characteristics summary").click();
+  assert.match(await page.locator(".land-characteristics").innerText(), /500 m².*0\.31/s);
   await page.screenshot({ path: path.join(output, "desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.locator(".comparison-selection").isVisible());
@@ -290,6 +328,16 @@ try {
   const discoverStart = requests.length;
   await page.getByRole("button", { name: "Discover", exact: true }).click();
   await page.getByRole("heading", { name: "Discover suburbs" }).waitFor();
+  const discovery = page.locator(".discovery-market");
+  await discovery.getByRole("button", { name: "Compare with Pearsall" }).waitFor();
+  assert.equal(await discovery.locator("svg").count(), 1);
+  await discovery.getByLabel("Maximum median price (AUD)").fill("700000");
+  await discovery.getByText("No candidates match these filters.").waitFor();
+  await discovery.getByLabel("Maximum median price (AUD)").fill("");
+  await discovery.getByLabel("Minimum median-price change (%)").fill("9");
+  await discovery.getByText("No candidates match these filters.").waitFor();
+  await discovery.getByLabel("Minimum median-price change (%)").fill("");
+  await page.getByRole("button", { name: "Advanced matching", exact: true }).click();
   await page.getByRole("button", { name: "Recorded sales", exact: true }).click();
   const recommended = page.getByRole("button", { name: "Compare Hocking with Unpriced" });
   await recommended.waitFor();
@@ -313,6 +361,33 @@ try {
   assert.equal(await page.locator(".toolbar-filters").count(), 0);
   const marketRequests = new Set(requests.slice(marketStart).map(request => request.endpoint));
   assert.deepEqual(marketRequests, new Set(["/api/analytics/sales-heatmap", "/api/analytics/annual-repeat-sales"]));
+  const map = page.locator(".heatmap-section");
+  const slider = map.getByRole("slider", { name: "Month" });
+  await slider.press("Home");
+  await map.locator(".heatmap-timeline-heading").getByText("Jan 2025").waitFor();
+  await map.getByRole("button", { name: "Play timeline" }).click();
+  const fixed = map.getByRole("button", { name: "Fixed", exact: true });
+  assert.equal(await fixed.getAttribute("aria-pressed"), "true");
+  await map.getByRole("list", { name: "Fixed bins for sales volume" }).getByText("Over 5 to 20").waitFor();
+  const hockingBoundary = map.getByRole("button", { name: /^Hocking, postcode/ });
+  const colour = await hockingBoundary.getAttribute("fill");
+  await map.getByRole("button", { name: "Play timeline" }).and(map.locator("button:disabled")).waitFor();
+  await map.locator(".heatmap-timeline-heading").getByText("Mar 2025").waitFor();
+  await page.waitForFunction(() => document.querySelector(".heatmap-section")?.getAttribute("aria-busy") === "false");
+  assert.equal(await hockingBoundary.getAttribute("fill"), colour);
+  await map.getByRole("button", { name: "Sales / month" }).click();
+  await map.getByRole("list", { name: "Fixed bins for sales per month" }).getByText("Over 8 to 15").waitFor();
+
+  failHeatmapMonth = true;
+  await map.getByRole("button", { name: "6 months", exact: true }).click();
+  await slider.press("Home");
+  await map.getByRole("button", { name: "Play timeline" }).click();
+  await map.getByRole("alert").filter({ hasText: "Sales activity could not be loaded" }).waitFor();
+  assert.equal(await map.getByRole("button", { name: "Pause timeline" }).count(), 0);
+  failHeatmapMonth = false;
+  await map.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".heatmap-section")?.getAttribute("aria-busy") === "false");
+
   await page.getByRole("button", { name: /^Alkimos, postcode/ }).press("Enter");
   await page.getByRole("button", { name: "Compare with anchor" }).click();
   await ready();
@@ -334,12 +409,17 @@ try {
   await comparisonInput.press("Enter");
   await ready();
   assert.match(await page.locator("h1").innerText(), /Alkimos vs Hocking/);
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const primaryFilter = await page.locator(".toolbar-filters").getByRole("button", { name: "4", exact: true }).boundingBox();
+  assert.ok(primaryFilter.width >= 44 && primaryFilter.height >= 44);
   assert.deepEqual(failures, []);
   const report = { fixtureOnly: true, servingDatabaseQueried: false, status: "passed", browser: browser.version(),
     scenarios: ["single suburb", "comparison excludes primary", "two series with grouped geometry", "average lines", "aligned monthly table", "selected month and tooltip", "CSV identities", "PNG export",
       "desktop and mobile layout", "shared period and bedroom filters", "comparison removal", "delayed response cancellation",
       "independent sales and insights retries", "partial CSV export", "undisclosed prices", "empty comparison", "no disclosed prices",
-      "URL validation, back, forward and reload", "view request isolation", "cohort and map navigation", "keyboard combobox"],
+      "URL validation, back, forward and reload", "view request isolation", "cohort and map navigation", "keyboard combobox", "indexed prices and range shading", "postcode ranges and land statistics",
+      "affordability discovery", "fixed-scale playback and retry", "clipboard PNG via fixture clipboard"],
     chartGeometry: { singleVolume: singleGeometry, pairedVolume: pairedGeometry, price: priceGeometry,
       period: periodGeometry, bedrooms: bedroomGeometry }, requests, pageErrors: failures };
   await fs.writeFile(path.join(output, "report.json"), `${JSON.stringify(report, null, 2)}\n`);

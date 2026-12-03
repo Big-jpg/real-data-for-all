@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { fixedHeatmapThresholds, heatmapBin, type HeatmapMetric } from "@/lib/heatmap-scale";
 import { monthLabel, number, type Suburb } from "@/lib/market-view";
 
 type Position = number[];
@@ -18,9 +19,8 @@ type HeatmapResponse = {
   meta: { firstMonth: string | null; latestMonth: string | null; month: string | null; window: number; observedMonths?: number; from?: string; to?: string };
 };
 type MappedBoundary = { key: string; name: string; code: string; path: string };
-type Metric = "volume" | "velocity";
-
 const windows = [1, 3, 6, 12] as const;
+const mapShades = [0, 14, 27, 41, 57, 76];
 const mapWidth = 960;
 const mapHeight = 640;
 const mapPadding = 22;
@@ -86,6 +86,10 @@ function numericCount(value: number | string | undefined) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function mapColor(level: number) {
+  return level ? `color-mix(in srgb, var(--accent) ${mapShades[level]}%, var(--paper-deep))` : "var(--map-no-data)";
+}
+
 export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
   suburbs: Suburb[];
   anchorKey: string | null;
@@ -94,13 +98,16 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
 }) {
   const [boundaries, setBoundaries] = useState<MappedBoundary[]>([]);
   const [boundaryError, setBoundaryError] = useState("");
+  const [boundaryRetry, setBoundaryRetry] = useState(0);
   const [rows, setRows] = useState<HeatmapRow[]>([]);
   const [firstMonth, setFirstMonth] = useState<string | null>(null);
   const [latestMonth, setLatestMonth] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const [windowSize, setWindowSize] = useState<number>(3);
   const [observedMonths, setObservedMonths] = useState(3);
-  const [metric, setMetric] = useState<Metric>("volume");
+  const [metric, setMetric] = useState<HeatmapMetric>("volume");
+  const [scale, setScale] = useState<"relative" | "fixed">("relative");
+  const [frame, setFrame] = useState<{ month: string | null; window: number }>();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -123,14 +130,16 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
           typeof feature.properties.SAL_NAME21 === "string" && feature.geometry &&
           (feature.geometry.type === "Polygon" || feature.geometry.type === "MultiPolygon"),
         );
+        if (controller.signal.aborted) return;
         setBoundaries(buildBoundaries({ type: "FeatureCollection", features }));
+        setBoundaryError("");
       } catch (cause) {
         if (!controller.signal.aborted) setBoundaryError(cause instanceof Error ? cause.message : "Perth suburb boundaries could not be loaded.");
       }
     }
     void loadBoundaries();
     return () => controller.abort();
-  }, []);
+  }, [boundaryRetry]);
 
   useEffect(() => {
     const requestMonth = selectedMonth;
@@ -141,6 +150,7 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
       setFirstMonth(cached.meta.firstMonth);
       setLatestMonth(cached.meta.latestMonth);
       setSelectedMonth(cached.meta.month);
+      setFrame({ month: cached.meta.month, window: windowSize });
       setObservedMonths(cached.meta.observedMonths ?? cached.meta.window);
       setError("");
       setLoading(false);
@@ -163,6 +173,7 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
         setFirstMonth(result.meta.firstMonth);
         setLatestMonth(result.meta.latestMonth);
         setSelectedMonth(result.meta.month);
+        setFrame({ month: result.meta.month, window: windowSize });
         setObservedMonths(result.meta.observedMonths ?? result.meta.window);
         const resolvedKey = `${result.meta.month ?? "latest"}:${windowSize}`;
         cache.current.set(resolvedKey, result);
@@ -188,9 +199,10 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
     const row = rowByKey.get(feature.key);
     return row ? [metric === "volume" ? numericCount(row.sale_count) : numericCount(row.sale_count) / observedMonths] : [];
   }).filter(value => value > 0).sort((left, right) => left - right), [boundaries, rowByKey, metric, observedMonths]);
-  const thresholds = useMemo(() => [...new Set([0.2, 0.4, 0.6, 0.8]
+  const relativeThresholds = useMemo(() => [...new Set([0.2, 0.4, 0.6, 0.8]
     .map(quantile => values[Math.min(values.length - 1, Math.ceil(values.length * quantile) - 1)] ?? 0)
     .filter((value, index, all) => value > 0 && value < (values.at(-1) ?? 0) && all.indexOf(value) === index))], [values]);
+  const thresholds = scale === "fixed" ? fixedHeatmapThresholds[metric] : relativeThresholds;
 
   const currentFeature = selectedKey ? featureByKey.get(selectedKey) ?? null : null;
   const currentRow = selectedKey ? rowByKey.get(selectedKey) ?? null : null;
@@ -200,10 +212,7 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
   const firstIndex = firstMonth ? monthIndex(firstMonth) : null;
   const selectedIndex = selectedMonth ? monthIndex(selectedMonth) : null;
   const selectedLabel = selectedMonth ? monthLabel(`${selectedMonth}-01`) : "No available months";
-
-  function colorLevel(value: number) {
-    return thresholds.findIndex(threshold => value <= threshold) + 1 || thresholds.length + 1;
-  }
+  const frameLoading = loading || (!error && (frame?.month !== selectedMonth || frame?.window !== windowSize));
 
   function selectBoundary(key: string) {
     setSelectedKey(key);
@@ -217,20 +226,21 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
   }
 
   useEffect(() => {
-    if (!playing || loading || selectedIndex == null || latestIndex == null) return;
+    if (!playing || frameLoading || selectedIndex == null || latestIndex == null) return;
     if (selectedIndex >= latestIndex) return;
     const timer = setTimeout(() => {
       if (selectedIndex + 1 >= latestIndex) setPlaying(false);
       setSelectedMonth(monthFromIndex(selectedIndex + 1));
     }, 1050);
     return () => clearTimeout(timer);
-  }, [playing, loading, selectedIndex, latestIndex]);
+  }, [playing, frameLoading, selectedIndex, latestIndex]);
 
   const selectedCount = numericCount(currentRow?.sale_count);
   const selectedValue = metric === "volume" ? selectedCount : selectedCount / observedMonths;
-  const rangeLabel = `${observedMonths} ${observedMonths === 1 ? "month" : "months"} ending ${selectedLabel}`;
+  const frameLabel = frame?.month ? monthLabel(`${frame.month}-01`) : selectedLabel;
+  const rangeLabel = `${observedMonths} ${observedMonths === 1 ? "month" : "months"} ending ${frameLabel}`;
 
-  return <section className="heatmap-section" aria-labelledby="heatmap-title" aria-busy={loading}>
+  return <section className="heatmap-section" aria-labelledby="heatmap-title" aria-busy={frameLoading}>
     <header className="heatmap-header">
       <div><span className="heatmap-kicker">Explore the market</span><h2 id="heatmap-title">Sales across Perth</h2>
         <p>Move through the market month by month. Select a suburb to inspect its recorded house sales.</p>
@@ -254,15 +264,23 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
           <button type="button" aria-pressed={metric === "velocity"} onClick={() => setMetric("velocity")}>Sales / month</button>
         </div>
       </div>
+      <div className="heatmap-metric-control">
+        <span className="heatmap-period-label">Colour scale</span>
+        <div className="segmented" role="group" aria-label="Heatmap colour scale">
+          <button type="button" aria-pressed={scale === "relative"} onClick={() => { setPlaying(false); setScale("relative"); }}>Relative</button>
+          <button type="button" aria-pressed={scale === "fixed"} onClick={() => setScale("fixed")}>Fixed</button>
+        </div>
+      </div>
     </div>
 
     <div className="heatmap-timeline">
       <div className="heatmap-timeline-heading">
-        <button type="button" className="heatmap-play" disabled={selectedIndex == null || latestIndex == null || selectedIndex >= latestIndex || Boolean(error)} onClick={() => setPlaying(value => !value)} aria-label={playing ? "Pause timeline" : "Play timeline"}>
+        <button type="button" className="heatmap-play" disabled={selectedIndex == null || latestIndex == null || selectedIndex >= latestIndex || Boolean(error)}
+          onClick={() => { if (!playing) setScale("fixed"); setPlaying(!playing); }} aria-label={playing ? "Pause timeline" : "Play timeline"}>
           {playing ? "Pause" : "Play"}
         </button>
         <strong>{selectedLabel}</strong>
-        <span role="status">{loading ? "Updating map…" : error}</span>
+        <span role="status">{frameLoading ? "Updating map…" : error}</span>
       </div>
       <label className="sr-only" htmlFor="heatmap-month">Month</label>
       <input id="heatmap-month" className="heatmap-slider" type="range" min={firstIndex ?? 0} max={latestIndex ?? 0} step="1" value={selectedIndex ?? 0}
@@ -272,7 +290,7 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
     </div>
 
     {error && <p className="heatmap-error" role="alert">{error} <button type="button" onClick={() => { cache.current.delete(`${selectedMonth ?? "latest"}:${windowSize}`); setReloadKey(value => value + 1); }}>Retry</button></p>}
-    {boundaryError && <p className="heatmap-error" role="alert">{boundaryError}</p>}
+    {boundaryError && <p className="heatmap-error" role="alert">{boundaryError} <button type="button" onClick={() => setBoundaryRetry(value => value + 1)}>Retry boundaries</button></p>}
     <div className="heatmap-layout">
       <div className="heatmap-map-frame">
         {boundaries.length ? <svg className="heatmap-map" viewBox={`0 0 ${mapWidth} ${mapHeight}`} role="group" aria-label="Interactive Perth suburb sales heatmap">
@@ -283,8 +301,8 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
             const count = numericCount(row?.sale_count);
             const value = metric === "volume" ? count : count / observedMonths;
             const active = feature.key === selectedKey;
-            const level = row ? colorLevel(value) : 0;
-            return <path key={feature.code} d={feature.path} fillRule="evenodd" fill={level ? `color-mix(in srgb, var(--accent) ${[0, 14, 27, 41, 57, 76][level]}%, var(--paper-deep))` : "var(--map-no-data)"}
+            const level = row ? heatmapBin(value, thresholds) : 0;
+            return <path key={feature.code} d={feature.path} fillRule="evenodd" fill={mapColor(level)}
               className={`heatmap-area${active ? " active" : ""}`} tabIndex={0} role="button"
               aria-label={`${feature.name}, postcode ${row?.postcode ?? "unavailable"}${row ? `, ${number.format(count)} recorded sales` : ", no captured sales in this window"}`}
               aria-pressed={active} onClick={() => selectBoundary(feature.key)} onKeyDown={event => onBoundaryKeyDown(event, feature.key)}>
@@ -312,12 +330,21 @@ export function SuburbHeatmap({ suburbs, anchorKey, onExplore, onCompare }: {
           <strong className="heatmap-detail-value">{loading ? "…" : metric === "volume" ? number.format(mappedSales) : (mappedSales / observedMonths).toFixed(1)}</strong>
           <span className="heatmap-detail-label">{metric === "volume" ? "recorded sales across matched areas" : "sales per month across matched areas"}</span>
         </>}
-        <div className="heatmap-legend" aria-label={`Colour scale for ${metric === "volume" ? "sales volume" : "sales per month"}`}>
-          <span>Lower</span>{[1, 2, 3, 4, 5].map(level => <i key={level} style={{ background: `color-mix(in srgb, var(--accent) ${[14, 27, 41, 57, 76][level - 1]}%, var(--paper-deep))` }} />)}<span>Higher</span>
-        </div>
+        {scale === "fixed" ? <ul className="heatmap-fixed-legend" aria-label={`Fixed bins for ${metric === "volume" ? "sales volume" : "sales per month"}`}>
+          {Array.from({ length: thresholds.length + 1 }, (_, index) => <li key={index}>
+            <i aria-hidden="true" style={{ background: mapColor(index + 1) }} />
+            {index === 0 ? `Up to ${thresholds[0]}`
+              : index === thresholds.length ? `Over ${thresholds[index - 1]}`
+                : `Over ${thresholds[index - 1]} to ${thresholds[index]}`}
+          </li>)}
+        </ul> : values.length > 0 && <div className="heatmap-legend" aria-label="Relative colour scale">
+          {thresholds.length > 0 && <span>Lower</span>}
+          {Array.from({ length: thresholds.length + 1 }, (_, index) => <i key={index} style={{ background: mapColor(index + 1) }} />)}
+          <span>{thresholds.length === 0 ? "Recorded sales" : "Higher"}</span>
+        </div>}
         <span className="heatmap-no-data-key"><i />No captured sales</span>
       </aside>
     </div>
-    <p className="heatmap-footnote">Sales volume counts recorded transactions in the selected window. Sales / month divides by calendar months in the window, including the current partial month; it is not adjusted for housing stock. Colours use a relative scale recalculated for each selection, so compare the counts in suburb details for absolute changes over time. Areas without captured sales are shown as no data. Boundaries are simplified from the Australian Bureau of Statistics’ <a href="https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/digital-boundary-files" target="_blank" rel="noreferrer">ASGS Edition 3 Suburbs and Localities (2021)</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>. Names without a matching ABS 2021 boundary are not shown.</p>
+    <p className="heatmap-footnote">Sales volume counts recorded transactions. Sales per month divides by calendar months in the window, including the current partial month. The relative scale ranks suburbs within the selected window. The fixed scale uses the same bins across windows for each metric. Areas without captured sales use the no-data colour. Boundaries are simplified from the Australian Bureau of Statistics’ <a href="https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/digital-boundary-files" target="_blank" rel="noreferrer">ASGS Edition 3 Suburbs and Localities (2021)</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>.</p>
   </section>;
 }

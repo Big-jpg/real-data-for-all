@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { datesFor, lowPriceSample, monthlyData, monthlyDisclosureLabel, monthlySalesLabel, monthlySeries, salesCsv, variance, type Insights, type SaleRow } from "./market-view";
+import { fixedHeatmapThresholds, heatmapBin } from "./heatmap-scale";
+import { datesFor, indexMedianPrices, lowPriceSample, monthlyData, monthlyDisclosureLabel, monthlySalesLabel, monthlySeries, salesCsv, variance, type Insights, type SaleRow } from "./market-view";
 
 function saleRow(overrides: Partial<SaleRow>): SaleRow {
   return {
@@ -25,6 +26,29 @@ function insights(overrides: Partial<Insights>): Insights {
 }
 
 describe("market view data contracts", () => {
+  it("indexes both suburbs in the same month and leaves later missing prices as gaps", () => {
+    const priced = (month: string, median: number | null) => saleRow({ sale_month: month, median_price_aud: median });
+    const series = monthlySeries([
+      { key: "a", label: "A", insights: null, rows: [priced("2026-04-01", 500), priced("2026-05-01", 800), priced("2026-06-01", null), priced("2026-07-01", 880)] },
+      { key: "b", label: "B", insights: null, rows: [priced("2026-04-01", 0), priced("2026-05-01", 1600), priced("2026-06-01", 1520), priced("2026-07-01", 1600)] },
+    ], { from: "2026-04-01", to: "2026-07-31" });
+    const result = indexMedianPrices(series);
+    expect(result?.baseMonth).toBe("2026-05-01");
+    expect(result?.series.map(item => item.months.map(month => month.median))).toEqual([
+      [null, 100, null, 110], [null, 100, 95, 100],
+    ]);
+    expect(series[0].months[3].median).toBe(880);
+    expect(indexMedianPrices(series.slice(0, 1))).toBeNull();
+    expect(indexMedianPrices([series[0], { ...series[1], months: [] }])).toBeNull();
+  });
+
+  it("uses inclusive, metric-specific fixed map thresholds", () => {
+    expect([1, 5, 6, 20, 21, 60, 61, 180, 181].map(value => heatmapBin(value, fixedHeatmapThresholds.volume)))
+      .toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5]);
+    expect([1, 1.001, 3, 3.01, 8, 8.25, 15, 15.25].map(value => heatmapBin(value, fixedHeatmapThresholds.velocity)))
+      .toEqual([1, 2, 2, 3, 3, 4, 4, 5]);
+  });
+
   it("includes the current month and changes the window at midnight in Perth", () => {
     expect(datesFor(6, new Date("2026-09-30T15:59:59Z"))).toEqual({
       from: "2026-04-01",

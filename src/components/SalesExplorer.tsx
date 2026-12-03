@@ -8,6 +8,7 @@ import { datesFor, periods, suburbName, type DateRange, type Suburb } from "@/li
 import { suburbCohorts, type CohortBasis } from "@/lib/suburb-cohorts";
 import { AnnualMarketAppreciation } from "./AnnualMarketAppreciation";
 import { ExploreAnalysis } from "./ExploreAnalysis";
+import { MarketDiscovery } from "./MarketDiscovery";
 import { SuburbCohortComparison } from "./SuburbCohortComparison";
 import { SuburbHeatmap } from "./SuburbHeatmap";
 import { useAnalytics } from "./useAnalytics";
@@ -114,17 +115,29 @@ function DiscoverAnalysis({ anchor, range, state, headingRef, onCompare }: {
   onCompare: (key: string) => void;
 }) {
   const [basis, setBasis] = useState<CohortBasis>("combined");
+  const [advanced, setAdvanced] = useState(false);
   const query = new URLSearchParams(range);
+  query.set("months", String(state.months));
   if (state.bedrooms !== "all") query.set("bedrooms", state.bedrooms);
   const request = useAnalytics(anchor ? `/api/analytics/suburb-cohorts?${query}` : null, cohortsResponse);
   const rows = request.data?.data;
   const anchorKey = anchor?.suburb_key ?? null;
-  const cohort = useMemo(() => rows ? suburbCohorts(rows, anchorKey) : null, [rows, anchorKey]);
+  const cohort = useMemo(() => rows && advanced ? suburbCohorts(rows, anchorKey) : null, [rows, anchorKey, advanced]);
   return <div className="discover-view">
     <h1 ref={headingRef} tabIndex={-1}>Discover suburbs</h1>
-    {anchor && <SuburbCohortComparison cohort={cohort} anchorLabel={suburbName(anchor.suburb)} basis={basis} comparisonKey={state.compare}
-      error={request.failed ? "Cohort peers are temporarily unavailable." : null}
-      onBasisChange={setBasis} onCompare={onCompare} onRetry={request.retry} />}
+    {anchor && <>
+      <div className="segmented discovery-mode" role="group" aria-label="Discovery method">
+        <button type="button" aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Affordability and change</button>
+        <button type="button" aria-pressed={advanced} onClick={() => setAdvanced(true)}>Advanced matching</button>
+      </div>
+      {advanced ? <SuburbCohortComparison cohort={cohort} anchorLabel={suburbName(anchor.suburb)} basis={basis} comparisonKey={state.compare}
+        error={request.failed ? "Cohort peers are temporarily unavailable." : null}
+        onBasisChange={setBasis} onCompare={onCompare} onRetry={request.retry} />
+        : rows ? <MarketDiscovery rows={rows} anchorKey={anchor.suburb_key} comparisonKey={state.compare} onCompare={onCompare} />
+          : request.failed ? <div className="service-error" role="alert"><span>Market discovery is temporarily unavailable.</span>
+            <button type="button" onClick={request.retry}>Retry</button></div>
+          : <p role="status">Loading market discovery…</p>}
+    </>}
   </div>;
 }
 

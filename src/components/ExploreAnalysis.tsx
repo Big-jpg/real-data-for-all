@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Ref } fro
 import { insightsResponse, peersResponse, salesResponse, type PeerRow } from "@/lib/analytics-response";
 import type { ExplorerState } from "@/lib/explorer-url";
 import {
-  asNumber, displayMoney, lowPriceSample, monthLabel, monthlyDisclosureLabel, monthlySalesLabel, monthlySeries,
+  asNumber, compactMoney, displayMoney, lowPriceSample, monthLabel, monthlyDisclosureLabel, monthlySalesLabel, monthlySeries,
   number, periodLabel, salesCsv, suburbName, variance, type BedroomFilter, type DateRange,
   type Insights, type MarketSeries, type MonthlyDatum, type SnapshotTheme, type Suburb,
 } from "@/lib/market-view";
@@ -81,6 +81,9 @@ export function ExploreAnalysis({ anchor, compared, range, state, headingRef, on
   const insights = useMemo(() => [primaryInsights, comparedInsights].filter(item => item != null), [primaryInsights, comparedInsights]);
 
   const [showAverage, setShowAverage] = useState(false);
+  const [showRange, setShowRange] = useState(false);
+  const [indexed, setIndexed] = useState(false);
+  const indexedPrice = Boolean(compared) && indexed;
   const context = `${anchor?.suburb_key}:${compared?.suburb_key}:${range.from}:${range.to}:${state.bedrooms}`;
   const [hovered, setHovered] = useState<{ context: string; month: string } | null>(null);
   const [pinned, setPinned] = useState<{ context: string; month: string } | null>(null);
@@ -98,7 +101,7 @@ export function ExploreAnalysis({ anchor, compared, range, state, headingRef, on
   const exportVersion = useRef(0);
   useLayoutEffect(() => {
     exportVersion.current++;
-  }, [activeMonth, busy, context, partial, peers.data, showAverage, theme]);
+  }, [activeMonth, busy, context, partial, peers.data, showAverage, showRange, indexedPrice, theme]);
 
   const rows = sales.flatMap(item => item.sales.data?.data ?? []);
   const canExportImage = !busy && requests.some(item => item.sales.data || item.insights.data);
@@ -180,10 +183,22 @@ export function ExploreAnalysis({ anchor, compared, range, state, headingRef, on
       {requests.filter(item => item.sales.failed).map(item => <RequestError key={item.key}
         title={`${item.label} monthly sales`} onRetry={item.sales.retry} />)}
       {(monthly.length > 0 || salesLoading) && <>
-        <div className="chart-controls"><label><input type="checkbox" checked={showAverage}
-          onChange={event => setShowAverage(event.target.checked)} /> Average price</label><span>{pinnedMonth ? "Month pinned" : "Select a month"}</span></div>
+        <div className="chart-controls">
+          {compared && <div className="segmented" role="group" aria-label="Price scale">
+            <button type="button" aria-pressed={!indexedPrice} onClick={() => setIndexed(false)}>AUD</button>
+            <button type="button" aria-pressed={indexedPrice} onClick={() => setIndexed(true)}>Indexed</button>
+          </div>}
+          {!indexedPrice && <>
+            <label><input type="checkbox" checked={showAverage}
+              onChange={event => setShowAverage(event.target.checked)} /> Average price</label>
+            <label><input type="checkbox" checked={showRange}
+              onChange={event => setShowRange(event.target.checked)} /> Observed price range</label>
+          </>}
+          <span>{pinnedMonth ? "Month pinned" : "Select a month"}</span>
+        </div>
         <MonthlyCharts series={monthly} loading={salesLoading && monthly.length === 0}
-          showAverage={showAverage} activeMonth={activeMonth} onMonthFocus={focusMonth} onMonthSelect={pinMonth} />
+          showAverage={!indexedPrice && showAverage} showRange={!indexedPrice && showRange} indexed={indexedPrice}
+          activeMonth={activeMonth} onMonthFocus={focusMonth} onMonthSelect={pinMonth} />
         <div className="month-readouts">{monthly.map(item => <MonthReadout key={item.key} label={requests.length > 1 ? item.label : undefined}
           month={item.months.find(row => row.month === activeMonth) ?? null} pinned={Boolean(pinnedMonth)} onClear={() => setPinned(null)} />)}</div>
       </>}
@@ -199,6 +214,8 @@ export function ExploreAnalysis({ anchor, compared, range, state, headingRef, on
         {!peers.failed && <PostcodePeerComparison data={peers.data?.data ?? null} selectedKey={anchor.suburb_key}
           postcode={anchor.canonical_postcode} loading={peers.loading} />}
       </>}
+      {insights.length > 0 && <LandCharacteristics series={requests.flatMap(item => item.insights.data
+        ? [{ key: item.key, label: item.label, summary: item.insights.data.summary }] : [])} />}
       {monthly.length > 0 && <MonthlyTable series={monthly} activeMonth={activeMonth} pinnedMonth={pinnedMonth} onSelect={pinMonth} />}
       {anchor && <footer className="dashboard-credit"><strong>Perth House Data</strong><span>{title} · {contextLabel}</span>
         <span>Recorded House observations · perthousedata.com</span></footer>}
@@ -206,12 +223,31 @@ export function ExploreAnalysis({ anchor, compared, range, state, headingRef, on
   </div>;
 }
 
+function LandCharacteristics({ series }: { series: { key: string; label: string; summary: Insights["summary"] }[] }) {
+  return <details className="data-table land-characteristics">
+    <summary>Land characteristics</summary>
+    <div className="table-scroll"><table>
+      <thead><tr><th scope="col">Suburb</th><th scope="col">Median lot size</th>
+        <th scope="col">Price–land correlation</th><th scope="col">Correlation sample</th></tr></thead>
+      <tbody>{series.map(({ key, label, summary }) => {
+        const size = asNumber(summary.median_land_size_sqm);
+        const correlation = asNumber(summary.land_price_correlation);
+        return <tr key={key}><th scope="row">{label}</th>
+          <td>{size === null ? "—" : `${number.format(size)} m²`}</td>
+          <td>{correlation === null ? "—" : correlation.toFixed(2)}</td>
+          <td>{number.format(Number(summary.land_sample))}</td></tr>;
+      })}</tbody>
+    </table></div>
+    <p className="chart-method">Median lot size uses observations with lots from 50 to 10,000 m². The correlation also requires a disclosed price from $50,000 to $20 million. It measures the association between lot size and price in that sample.</p>
+  </details>;
+}
+
 function MonthlyTable({ series, activeMonth, pinnedMonth, onSelect }: {
   series: MarketSeries[]; activeMonth: string | null; pinnedMonth: string | null; onSelect: (value: string) => void;
 }) {
   const months = series[0].months;
   const comparing = series.length > 1;
-  return <details className="data-table">
+  return <details className="data-table monthly-data">
     <summary>Monthly data <span>{months.length} months{comparing && " · 2 suburbs"}</span></summary>
     <div className="table-scroll"><table>
       <caption className="sr-only">Monthly recorded sale observations for {series.map(item => item.label).join(" and ")}</caption>
@@ -293,9 +329,10 @@ function PostcodePeerComparison({ data, selectedKey, postcode, loading }: { data
         <div><span>Combined 10th–90th price span</span><strong>{priceRange(typicalBounds)}</strong></div>
         <div><span>Selected suburb · median</span><strong>{selected ? displayMoney(selected.median_price_aud) : "—"}</strong></div>
       </div>
+      <PostcodeRanges data={data} selectedKey={selectedKey} />
       <div className="table-scroll"><table>
         <caption className="sr-only">Suburb sales and price distributions in postcode {postcode}</caption>
-        <thead><tr><th scope="col">Suburb</th><th scope="col">Sales</th><th scope="col">Price disclosure rate</th><th scope="col">Median</th><th scope="col">Average</th><th scope="col">Observed range</th><th scope="col">Sales percentile</th><th scope="col">Median percentile</th></tr></thead>
+        <thead><tr><th scope="col">Suburb</th><th scope="col">Sales</th><th scope="col">Price disclosure rate</th><th scope="col">Median</th><th scope="col">Average</th><th scope="col">Observed range</th><th scope="col">P10</th><th scope="col">P90</th><th scope="col">Sales percentile</th><th scope="col">Median percentile</th></tr></thead>
         <tbody>{data.map(row => {
           const sales = Number(row.sale_count);
           const priced = Number(row.priced_sales);
@@ -307,6 +344,7 @@ function PostcodePeerComparison({ data, selectedKey, postcode, loading }: { data
             <td>{displayMoney(row.median_price_aud)}</td>
             <td>{displayMoney(row.average_price_aud)}</td>
             <td>{priceRange([row.minimum_price_aud, row.maximum_price_aud].filter((value): value is number | string => value != null).map(Number))}</td>
+            <td>{displayMoney(row.p10_price_aud)}</td><td>{displayMoney(row.p90_price_aud)}</td>
             <td>{percentile(row.sale_count_percentile)}</td>
             <td>{percentile(row.median_price_percentile)}</td>
           </tr>;
@@ -314,6 +352,35 @@ function PostcodePeerComparison({ data, selectedKey, postcode, loading }: { data
       </table></div>
     </> : <p className="peer-note">No peer sales are available for these filters.</p>}
   </details>;
+}
+
+function PostcodeRanges({ data, selectedKey }: { data: PeerRow[]; selectedKey: string }) {
+  const ranges = data.flatMap(row => {
+    const min = asNumber(row.minimum_price_aud), max = asNumber(row.maximum_price_aud);
+    const p10 = asNumber(row.p10_price_aud), p90 = asNumber(row.p90_price_aud), median = asNumber(row.median_price_aud);
+    return min === null || max === null || p10 === null || p90 === null || median === null
+      ? [] : [{ key: row.suburb_key, label: suburbName(row.suburb), min, max, p10, p90, median }];
+  });
+  if (!ranges.length) return null;
+  const minimum = Math.min(...ranges.map(row => row.min));
+  const maximum = Math.max(...ranges.map(row => row.max));
+  const padding = Math.max((maximum - minimum) * 0.03, 1);
+  const start = Math.max(0, minimum - padding);
+  const end = maximum + padding;
+  const position = (value: number) => (value - start) / (end - start) * 100;
+
+  return <figure className="postcode-ranges" aria-hidden="true">
+    <figcaption>Observed price ranges (AUD). The heavy line spans P10 to P90. The dot marks the median.</figcaption>
+    <div className="postcode-range-axis"><span>{compactMoney.format(minimum)}</span><span>{compactMoney.format(maximum)}</span></div>
+    {ranges.map(row => <div className="postcode-range-row" key={row.key} data-active={row.key === selectedKey}>
+      <span>{row.label}</span>
+      <div className="postcode-range-track">
+        <i className="postcode-range-full" style={{ left: `${position(row.min)}%`, width: `${position(row.max) - position(row.min)}%` }} />
+        <i className="postcode-range-core" style={{ left: `${position(row.p10)}%`, width: `${position(row.p90) - position(row.p10)}%` }} />
+        <i className="postcode-range-median" style={{ left: `${position(row.median)}%` }} />
+      </div>
+    </div>)}
+  </figure>;
 }
 
 function MonthReadout({ month, label, pinned, onClear }: { month: MonthlyDatum | null; label?: string; pinned: boolean; onClear: () => void }) {

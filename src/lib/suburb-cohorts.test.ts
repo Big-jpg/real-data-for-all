@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { suburbCohorts, type CohortRow } from "./suburb-cohorts";
+import { marketMovement, suburbCohorts, type CohortRow } from "./suburb-cohorts";
 
 function row(key: string, sales: number, price: number | null, priced = 10): CohortRow {
   return { suburb_key: key, suburb: key, canonical_postcode: "6000", sale_count: String(sales), median_price_aud: price, priced_sales: String(priced) };
@@ -31,5 +31,19 @@ describe("suburb cohorts", () => {
     expect(result.combined).toEqual([]);
     expect(suburbCohorts(rows, "sparse").price).toEqual([]);
     expect(suburbCohorts(rows, "empty").anchor).toBeNull();
+  });
+
+  it("orders movement candidates by median, requiring positive prices and both disclosure samples", () => {
+    const prior = { prior_median_price_aud: "800000", prior_priced_sales: "10", prior_sale_count: 15 };
+    const result = marketMovement([
+      { ...row("high", 31, 900000), ...prior },
+      { ...row("low", 25, 600000), ...prior },
+      { ...row("prior-sparse", 20, 700000), ...prior, prior_priced_sales: 9 },
+      { ...row("current-sparse", 20, 700000, 9), ...prior },
+      { ...row("zero-prior", 20, 700000), ...prior, prior_median_price_aud: 0 },
+      { ...row("zero-current", 20, 0), ...prior },
+      row("cached", 20, 700000),
+    ]);
+    expect(result.map(({ key, change }) => [key, change])).toEqual([["low", -25], ["high", 12.5]]);
   });
 });

@@ -7,7 +7,7 @@ import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { tooltip } from "@tanstack/charts/tooltip";
 import {
-  asNumber, compactMoney, displayMoney, lowPriceSample, monthlyDisclosureLabel, monthlySalesLabel, number, periodLabel,
+  asNumber, compactMoney, displayMoney, indexMedianPrices, lowPriceSample, monthLabel, monthlyDisclosureLabel, monthlySalesLabel, number, periodLabel,
   type BedroomFilter, type MarketSeries, type MonthlyDatum,
 } from "@/lib/market-view";
 
@@ -18,6 +18,7 @@ const palette = {
 const monthlyMargin = { top: 18, right: 16, bottom: 36, left: 64 };
 const countFormat = (value: number) => number.format(value);
 const priceFormat = (value: number) => compactMoney.format(value);
+const indexFormat = (value: number | null) => value === null ? "—" : value.toFixed(1);
 const seriesColor = (index: number) => index === 0 ? "var(--accent)" : "var(--secondary)";
 const bedroomValues: BedroomFilter[] = ["1", "2", "3", "4", "5", "6"];
 
@@ -41,24 +42,34 @@ type MonthlyChartsProps = {
   series: MarketSeries[];
   loading: boolean;
   showAverage: boolean;
+  showRange?: boolean;
+  indexed?: boolean;
   activeMonth: string | null;
   onMonthFocus: (month: string | null) => void;
   onMonthSelect: (month: string) => void;
 };
 type SeriesMonthlyDatum = MonthlyDatum & { seriesKey: string; seriesLabel: string; color: string };
 
-export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMonthFocus, onMonthSelect }: MonthlyChartsProps) {
+export function MonthlyCharts({ series, loading, showAverage, showRange = false, indexed = false, activeMonth, onMonthFocus, onMonthSelect }: MonthlyChartsProps) {
   const comparing = series.length > 1;
   const months = useMemo(() => [...new Map(series.flatMap(item => item.months).map(month => [month.month, month])).values()].sort((left, right) => left.month.localeCompare(right.month)), [series]);
   const monthlySeries = useMemo(() => series.map((item, index) => ({ ...item, color: seriesColor(index), secondary: index > 0, byMonth: new Map(item.months.map(month => [month.month, month])) })), [series]);
   const data = useMemo<SeriesMonthlyDatum[]>(() => monthlySeries.flatMap(item => item.months.map(month => ({ ...month, seriesKey: item.key, seriesLabel: item.label, color: item.color }))), [monthlySeries]);
+  const indexedData = useMemo(() => indexed ? indexMedianPrices(series) : null, [indexed, series]);
+  const formatPrice = indexed ? indexFormat : displayMoney;
 
   const priceDefinition = useMemo<ChartDefinition<MonthlyDatum, string, number>>(() => {
     const domain = months.map(month => month.month);
     const labels = new Map(months.map(month => [month.month, month.shortLabel]));
-    const priceExtent = priceDomain(data.flatMap(month => showAverage ? [month.median, month.average] : [month.median]));
+    const plotted = indexed ? indexedData?.series ?? [] : monthlySeries;
+    const priceExtent = priceDomain(plotted.flatMap(item => item.months.flatMap(month => [
+      month.median, ...(showAverage ? [month.average] : []), ...(showRange ? [month.minimum, month.maximum] : []),
+    ])));
     const marks = [
-      ...(!comparing && monthlySeries[0] ? [areaY(monthlySeries[0].months, {
+      ...(showRange ? monthlySeries.map(item => areaY(item.months, {
+        id: `${item.label} · Observed price range`, x: "month", y1: "minimum", y2: "maximum",
+        key: "month", fill: item.color, fillOpacity: 0.18,
+      })) : !indexed && !comparing && monthlySeries[0] ? [areaY(monthlySeries[0].months, {
         id: "Median price area",
         x: "month",
         y: "median",
@@ -67,9 +78,9 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
         fill: monthlySeries[0].color,
         fillOpacity: 0.12,
       })] : []),
-      ...monthlySeries.flatMap(item => [
-        lineY(item.months, { id: `${item.label} · Median`, x: "month", y: "median", key: "month", stroke: item.color, strokeWidth: 3, strokeDasharray: item.secondary ? "9 5" : undefined, lineCap: "round", lineJoin: "round", points: true }),
-        ...(showAverage ? [lineY(item.months, { id: `${item.label} · Average`, x: "month", y: "average", key: "month", stroke: comparing ? item.color : "var(--secondary)", strokeWidth: 2, strokeDasharray: item.secondary ? "6 4 1 4" : "2 4", lineCap: "round", points: true })] : []),
+      ...plotted.flatMap((item, index) => [
+        lineY(item.months, { id: `${item.label} · Median`, x: "month", y: "median", key: "month", stroke: seriesColor(index), strokeWidth: 3, strokeDasharray: index ? "9 5" : undefined, lineCap: "round", lineJoin: "round", points: true }),
+        ...(showAverage ? [lineY(item.months, { id: `${item.label} · Average`, x: "month", y: "average", key: "month", stroke: comparing ? seriesColor(index) : "var(--secondary)", strokeWidth: 2, strokeDasharray: index ? "6 4 1 4" : "2 4", lineCap: "round", points: true })] : []),
       ]),
       ruleX(activeMonth ? [activeMonth] : [], { stroke: "var(--muted)", strokeWidth: 1, strokeDasharray: "3 4", strokeOpacity: 0.55 }),
     ];
@@ -77,17 +88,19 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
       marks, theme: palette, margin: monthlyMargin, svgAnimation: false, motion: false, focus: "group-x", keyboard: true,
       scales: {
         x: { scale: scaleBand<string>().domain(domain).paddingInner(0.3).paddingOuter(0.15), axis: { line: false, ticks: { values: domain, line: false, format: value => labels.get(String(value)) ?? "" }, tickLabels: { fontSize: 10, thin: { minGap: 18, priority: "ends" } } } },
-        y: { scale: scaleLinear().domain(priceExtent), grid: true, axis: { line: false, ticks: { count: 4, line: false, format: priceFormat }, tickLabels: { fontSize: 11 } } },
+        y: { scale: scaleLinear().domain(priceExtent), grid: true, axis: { line: false, ticks: { count: 4, line: false, format: indexed ? countFormat : priceFormat }, tickLabels: { fontSize: 11 } } },
       },
       tooltip: { use: tooltip, motion: false, className: "market-tooltip", content: points => {
         const focused = points[0]?.datum;
-        return { title: focused?.label, rows: focused ? monthlySeries.flatMap(item => {
+        return { title: focused?.label, rows: focused ? monthlySeries.flatMap((item, index) => {
           // Resolve every suburb from the month: an absent price has no chart point.
           const month = item.byMonth.get(focused.month);
           const prefix = comparing ? `${item.label} · ` : "";
           return [
             { label: `${prefix}Median`, value: displayMoney(month?.median ?? null), color: item.color },
+            ...(indexed ? [{ label: `${prefix}Median index`, value: formatPrice(indexedData?.series[index].months.find(row => row.month === focused.month)?.median ?? null) }] : []),
             ...(showAverage ? [{ label: `${prefix}Average`, value: displayMoney(month?.average ?? null), color: comparing ? item.color : "var(--secondary)" }] : []),
+            ...(showRange && month?.minimum != null && month.maximum != null ? [{ label: `${prefix}Observed range`, value: `${displayMoney(month.minimum)} – ${displayMoney(month.maximum)}` }] : []),
             { label: `${prefix}Recorded sales`, value: monthlySalesLabel(month) },
             { label: `${prefix}Disclosed prices`, value: monthlyDisclosureLabel(month) },
             ...(lowPriceSample(month) ? [{ label: `${prefix}Price sample`, value: "Small sample" }] : []),
@@ -96,7 +109,7 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
         }) : [] };
       } },
     };
-  }, [months, monthlySeries, data, showAverage, comparing, activeMonth]);
+  }, [months, monthlySeries, indexedData, indexed, showRange, showAverage, comparing, activeMonth, formatPrice]);
 
   const volumeDefinition = useMemo<ChartDefinition<SeriesMonthlyDatum, string, number>>(() => {
     const domain = months.map(month => month.month);
@@ -128,19 +141,24 @@ export function MonthlyCharts({ series, loading, showAverage, activeMonth, onMon
   }, [months, monthlySeries, data, comparing, activeMonth]);
 
   const selectedMonth = activeMonth ?? months.at(-1)?.month;
-  const hasPrices = data.some(month => month.median !== null || (showAverage && month.average !== null));
+  const hasPrices = indexed ? indexedData !== null : data.some(month => month.median !== null || (showAverage && month.average !== null));
   const names = series.map(item => item.label).join(" and ");
   return <div className="chart-grid">
     <section className="chart-card price-card" aria-busy={loading}>
-      <div className="card-top"><div className="chart-heading"><span className="chart-kicker">Market trend</span><h3>Price trend</h3></div><div className="chart-values">{monthlySeries.map(item => {
-        const selected = selectedMonth ? item.byMonth.get(selectedMonth) : undefined;
-        return <div className="chart-value" key={item.key}>{displayMoney(selected?.median ?? null)}<span>{comparing ? `${item.label} · ` : ""}{selected?.label ?? "Median"}</span></div>;
+      <div className="card-top"><div className="chart-heading"><span className="chart-kicker">Market trend</span><h3>{indexed ? "Median price index" : "Price trend"}</h3></div><div className="chart-values">{monthlySeries.map((item, index) => {
+        const selected = indexed ? indexedData?.series[index].months.find(row => row.month === selectedMonth) : selectedMonth ? item.byMonth.get(selectedMonth) : undefined;
+        return <div className="chart-value" key={item.key}>{formatPrice(selected?.median ?? null)}<span>{comparing ? `${item.label} · ` : ""}{selected?.label ?? "Median"}</span></div>;
       })}</div></div>
       <div className="chart-legend">{monthlySeries.map(item => <Fragment key={item.key}>
         <SeriesKey label={`${comparing ? `${item.label} · ` : ""}Median`} color={item.color} dashed={item.secondary} />
         {showAverage && <SeriesKey label={`${comparing ? `${item.label} · ` : ""}Average`} color={comparing ? item.color : "var(--secondary)"} average />}
       </Fragment>)}</div>
-      {loading ? <ChartLoading /> : !hasPrices ? <div className="chart-empty">No disclosed prices</div> : <Chart definition={priceDefinition} className="chart-host" height={270} ariaLabel={`Monthly sale prices for ${names} in Australian dollars`} ariaDescription="Arrow keys move between recorded price points. Enter selects a month. Months without disclosed prices have gaps. Solid lines show medians; dashed lines show averages." onFocusChange={point => onMonthFocus(point?.datum.month ?? null)} onSelect={point => { if (point) onMonthSelect(point.datum.month); }} />}
+      {indexedData && <p className="chart-method">100 = {monthLabel(indexedData.baseMonth)}, the first month with a disclosed median for both suburbs.</p>}
+      {showRange && <p className="chart-method">Shading spans the lowest and highest disclosed sale prices each month.</p>}
+      {loading ? <ChartLoading /> : !hasPrices ? <div className="chart-empty">{indexed ? "No shared month with disclosed medians" : "No disclosed prices"}</div> : <Chart definition={priceDefinition} className="chart-host" height={270}
+        ariaLabel={indexed ? `Monthly median price index for ${names}` : `Monthly sale prices for ${names} in Australian dollars`}
+        ariaDescription="Arrow keys move between recorded price points. Enter selects a month. Missing prices leave gaps. The anchor median uses a solid line and the comparison median uses a dashed line."
+        onFocusChange={point => onMonthFocus(point?.datum.month ?? null)} onSelect={point => { if (point) onMonthSelect(point.datum.month); }} />}
     </section>
     <section className="chart-card volume-card" aria-busy={loading}>
       <div className="card-top"><div className="chart-heading"><span className="chart-kicker">Monthly activity</span><h3>Recorded sales</h3></div><div className="chart-values">{monthlySeries.map(item => {

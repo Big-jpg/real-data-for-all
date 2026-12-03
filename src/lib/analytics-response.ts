@@ -37,6 +37,7 @@ export const insightsResponse = z.object({
 });
 export const cohortsResponse = z.object({ data: suburb.extend({
   priced_sales: count, median_price_aud: value,
+  prior_sale_count: count.optional(), prior_priced_sales: count.optional(), prior_median_price_aud: value.optional(),
 }).array() });
 
 const postcodePeer = suburb.extend({
